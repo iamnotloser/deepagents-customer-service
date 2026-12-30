@@ -17,10 +17,10 @@ os.environ['AVATAR_DIR'] = TEST_AVATAR_DIR.as_posix()
 import pytest
 from fastapi.testclient import TestClient
 
-from app import agent, attachments, avatars
+from app import agent, attachments, avatars, customer
 from app.db import Base, SessionLocal, engine
 from app.main import app
-from app.models import ChatAttachment, User
+from app.models import ChatAttachment, CsatSurvey, User
 
 
 @pytest.fixture
@@ -440,6 +440,151 @@ def test_csat_close_reopen_is_idempotent_and_force_close_invites(client):
     assert forced.status_code == 200
     assert forced.json()['scopeId'] == 'default'
     assert forced.json()['answered'] is False
+
+
+def test_csat_summary_aggregates_scopes_and_window(client, monkeypatch):
+    now = 2_000_000_000_000
+    day = 24 * 60 * 60 * 1000
+    monkeypatch.setattr(customer, 'now_ms', lambda: now)
+
+    empty = client.get('/api/customer/csat/summary')
+    assert empty.status_code == 200
+    assert empty.json() == {
+        'invited': 0,
+        'answered': 0,
+        'satisfied': 0,
+        'totalScore': 0,
+        'csat': 0.0,
+        'responseRate': 0.0,
+        'averageScore': 0.0,
+    }
+
+    with SessionLocal() as db:
+        db.add_all([
+            CsatSurvey(session_id='csat-summary-unanswered', scope_id='default', score=None,
+                       invited_at_ms=now - 1_000, submitted_at_ms=0),
+            CsatSurvey(session_id='csat-summary-high', scope_id='default', score=5,
+                       invited_at_ms=now - 2 * day, submitted_at_ms=now - day),
+            CsatSurvey(session_id='csat-summary-mid', scope_id='default', score=3,
+                       invited_at_ms=now - 3 * day, submitted_at_ms=now - day),
+            CsatSurvey(session_id='csat-summary-too-old', scope_id='default', score=4,
+                       invited_at_ms=now - 7 * day - 1, submitted_at_ms=now - day),
+            CsatSurvey(session_id='csat-summary-end-boundary', scope_id='default', score=1,
+                       invited_at_ms=now, submitted_at_ms=now),
+            CsatSurvey(session_id='csat-summary-other', scope_id='other', score=5,
+                       invited_at_ms=now - day, submitted_at_ms=now - day),
+            CsatSurvey(session_id='csat-summary-no-answer', scope_id='unanswered', score=None,
+                       invited_at_ms=now - day, submitted_at_ms=0),
+        ])
+        db.commit()
+
+    default_summary = client.get(
+        '/api/customer/csat/summary',
+        params={'scopeId': 'default', 'windowStartMs': now - 7 * day, 'windowEndMs': now},
+    )
+    assert default_summary.status_code == 200
+    assert default_summary.json() == {
+        'invited': 3,
+        'answered': 2,
+        'satisfied': 1,
+        'totalScore': 8,
+        'csat': 0.5,
+        'responseRate': 2 / 3,
+        'averageScore': 4.0,
+    }
+
+    # 缺少分区或只有空白时，都按 default 分区汇总。
+    whitespace_scope = client.get(
+        '/api/customer/csat/summary',
+        params={'scopeId': '   ', 'windowStartMs': now - 7 * day, 'windowEndMs': now},
+    )
+    assert whitespace_scope.status_code == 200
+    assert whitespace_scope.json() == default_summary.json()
+
+    other_summary = client.get(
+        '/api/customer/csat/summary',
+        params={'scopeId': 'other', 'windowStartMs': now - 7 * day, 'windowEndMs': now},
+    )
+    assert other_summary.status_code == 200
+    assert other_summary.json() == {
+        'invited': 1,
+        'answered': 1,
+        'satisfied': 1,
+        'totalScore': 5,
+        'csat': 1.0,
+        'responseRate': 1.0,
+        'averageScore': 5.0,
+    }
+
+    # 左闭右开边界：startMs 包含，endMs 排除。
+    bounded = client.get(
+        '/api/customer/csat/summary',
+        params={'scopeId': 'default', 'windowStartMs': now - 3 * day, 'windowEndMs': now - day},
+    )
+    assert bounded.status_code == 200
+    assert bounded.json()['invited'] == 2
+    assert bounded.json()['answered'] == 2
+    assert bounded.json()['csat'] == 0.5
+    assert bounded.json()['responseRate'] == 1.0
+
+    unanswered = client.get(
+        '/api/customer/csat/summary',
+        params={'scopeId': 'unanswered', 'windowStartMs': now - 7 * day, 'windowEndMs': now},
+    )
+    assert unanswered.status_code == 200
+    assert unanswered.json() == {
+        'invited': 1,
+        'answered': 0,
+        'satisfied': 0,
+        'totalScore': 0,
+        'csat': 0.0,
+        'responseRate': 0.0,
+        'averageScore': 0.0,
+    }
+
+
+def test_csat_summary_uses_default_seven_day_window_and_end_overrides_start(client, monkeypatch):
+    now = 2_000_000_000_000
+    day = 24 * 60 * 60 * 1000
+    monkeypatch.setattr(customer, 'now_ms', lambda: now)
+
+    with SessionLocal() as db:
+        db.add_all([
+            CsatSurvey(session_id='csat-window-at-start', scope_id='default', score=4,
+                       invited_at_ms=now - 7 * day, submitted_at_ms=now),
+            CsatSurvey(session_id='csat-window-earlier', scope_id='default', score=3,
+                       invited_at_ms=now - 10 * day, submitted_at_ms=now),
+            CsatSurvey(session_id='csat-window-too-old', scope_id='default', score=1,
+                       invited_at_ms=now - 16 * day, submitted_at_ms=now),
+            CsatSurvey(session_id='csat-window-at-end', scope_id='default', score=2,
+                       invited_at_ms=now, submitted_at_ms=now),
+        ])
+        db.commit()
+
+    default = client.get('/api/customer/csat/summary', params={'scopeId': 'default'})
+    assert default.status_code == 200
+    assert default.json() == {
+        'invited': 1,
+        'answered': 1,
+        'satisfied': 1,
+        'totalScore': 4,
+        'csat': 1.0,
+        'responseRate': 1.0,
+        'averageScore': 4.0,
+    }
+
+    # 只传 windowEndMs 时，默认窗口仍以该结束时间向前推 7 天。
+    shifted_end = client.get(
+        '/api/customer/csat/summary',
+        params={'scopeId': 'default', 'windowEndMs': now - 7 * day + 1},
+    )
+    assert shifted_end.status_code == 200
+    assert shifted_end.json()['invited'] == 2
+    assert shifted_end.json()['answered'] == 2
+    assert shifted_end.json()['satisfied'] == 1
+    assert shifted_end.json()['totalScore'] == 7
+    assert shifted_end.json()['averageScore'] == 3.5
+
 
 def test_feedback_upsert_and_session_scope(client):
     owner = signup(client, 'feedback-owner')

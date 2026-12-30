@@ -19,6 +19,7 @@ from .security import current_user, issue_token, passwords
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix='/api/customer')
 ACTIVE = ('AI_SERVING', 'WAITING_AGENT', 'PROCESSING', 'ON_HOLD', 'WAITING_CONFIRM')
+CSAT_DEFAULT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
 
 
 def now_ms() -> int:
@@ -164,6 +165,39 @@ def invite_csat(db: Session, session_id: str, timestamp: int) -> CsatSurvey:
                             invited_at_ms=timestamp, submitted_at_ms=0)
         db.add(survey)
     return survey
+
+
+@router.get('/csat/summary')
+def csat_summary(
+    scope_id: str | None = Query(default=None, alias='scopeId'),
+    window_start_ms: int | None = Query(default=None, alias='windowStartMs'),
+    window_end_ms: int | None = Query(default=None, alias='windowEndMs'),
+    db: Session = Depends(get_db),
+):
+    end_ms = window_end_ms if window_end_ms is not None else now_ms()
+    start_ms = window_start_ms if window_start_ms is not None else end_ms - CSAT_DEFAULT_WINDOW_MS
+    scope = scope_id if scope_id and scope_id.strip() else 'default'
+    surveys = db.scalars(
+        select(CsatSurvey).where(
+            CsatSurvey.scope_id == scope,
+            CsatSurvey.invited_at_ms >= start_ms,
+            CsatSurvey.invited_at_ms < end_ms,
+        )
+    ).all()
+    answered_scores = [survey.score for survey in surveys if survey.score is not None]
+    invited = len(surveys)
+    answered = len(answered_scores)
+    satisfied = sum(score >= 4 for score in answered_scores)
+    total_score = sum(answered_scores)
+    return {
+        'invited': invited,
+        'answered': answered,
+        'satisfied': satisfied,
+        'totalScore': total_score,
+        'csat': satisfied / answered if answered else 0.0,
+        'responseRate': answered / invited if invited else 0.0,
+        'averageScore': total_score / answered if answered else 0.0,
+    }
 
 
 async def publish_ticket_event(ticket: Ticket, event: TicketEvent) -> None:
