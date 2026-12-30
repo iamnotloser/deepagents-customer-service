@@ -111,3 +111,21 @@ class CsatSurvey(Base):
     comment: Mapped[str | None] = mapped_column(Text, nullable=True)
     invited_at_ms: Mapped[int] = mapped_column(BigInteger)
     submitted_at_ms: Mapped[int] = mapped_column(BigInteger, default=0)
+
+class ChatAttachment(Base):
+    """聊天附件元数据；原始字节仅按服务端生成的 UUID 路径落盘，原始文件名不参与路径。"""
+    __tablename__ = 'chat_attachments'
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(40), default='', index=True)
+    message_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    uploader_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
+    channel: Mapped[str] = mapped_column(String(20), default='user_chat')
+    file_name: Mapped[str] = mapped_column(String(255))
+    extension: Mapped[str] = mapped_column(String(20))
+    mime_type: Mapped[str] = mapped_column(String(120))
+    file_size: Mapped[int] = mapped_column(BigInteger)
+    storage_path: Mapped[str] = mapped_column(String(255))
+    parse_status: Mapped[str] = mapped_column(String(16))
+    parsed_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)

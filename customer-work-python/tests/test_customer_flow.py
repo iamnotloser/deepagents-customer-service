@@ -8,13 +8,16 @@ from uuid import uuid4
 os.environ['DATABASE_URL'] = 'sqlite:///' + (Path(tempfile.gettempdir()) / f'customer-work-test-{uuid4().hex}.db').as_posix()
 os.environ['JWT_SECRET'] = 'test-only-secret-for-isolated-test-process-1234567890'
 os.environ['SUPPORT_TOKEN'] = 'test-support-token-with-at-least-32-characters'
+TEST_ATTACHMENT_DIR = Path(tempfile.gettempdir()) / f'customer-work-test-attachments-{uuid4().hex}'
+os.environ['ATTACHMENT_DIR'] = TEST_ATTACHMENT_DIR.as_posix()
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app import agent
-from app.db import Base, engine
+from app import agent, attachments
+from app.db import Base, SessionLocal, engine
 from app.main import app
+from app.models import ChatAttachment
 
 
 @pytest.fixture
@@ -525,3 +528,127 @@ def test_answer_sources_scope_and_empty_retention(client):
         assert preview.status_code == 404
         assert preview.headers['cache-control'] == 'no-store'
         assert preview.json()['message'] == '资料来源不存在'
+
+def test_attachment_upload_text_ownership_and_storage(client):
+    owner = signup(client, 'attachment-owner')
+    outsider = signup(client, 'attachment-outsider')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    path = '/api/customer/attachment'
+
+    assert client.post(path, files={'file': ('note.txt', b'hello', 'text/plain')}).status_code == 401
+    denied = client.post(
+        path, headers=headers(outsider), data={'sessionId': session['sessionId']},
+        files={'file': ('note.txt', b'hello', 'text/plain')},
+    )
+    assert denied.status_code == 404
+
+    uploaded = client.post(
+        path, headers=headers(owner), data={'sessionId': session['sessionId']},
+        files={'file': ('note.txt', b'hello attachment', 'text/plain')},
+    )
+    assert uploaded.status_code == 200
+    body = uploaded.json()
+    assert body['fileName'] == 'note.txt'
+    assert body['content'] == 'hello attachment'
+    assert body['parseStatus'] == 'SUCCESS'
+    assert body['errorMessage'] is None
+    assert len(body['id']) == 32
+
+    with SessionLocal() as db:
+        record = db.get(ChatAttachment, body['id'])
+        assert record is not None
+        assert record.session_id == session['sessionId']
+        assert record.uploader_id == owner['userId']
+        assert record.channel == 'user_chat'
+        assert record.file_size == len(b'hello attachment')
+        assert 'note.txt' not in record.storage_path
+        assert (TEST_ATTACHMENT_DIR / record.storage_path).read_bytes() == b'hello attachment'
+
+    # sessionId 可省略；HTML 由标准库剥离标签并保留可读文本。
+    no_session = client.post(
+        path, headers=headers(owner),
+        files={'file': ('note.html', b'<h1>Title</h1><p>Hello <b>world</b></p>', 'text/html')},
+    )
+    assert no_session.status_code == 200
+    assert no_session.json()['content'] == 'Title\nHello world'
+
+    # 原始文件名中的目录片段不会参与落盘路径。
+    traversal = client.post(
+        path, headers=headers(owner), data={'sessionId': session['sessionId']},
+        files={'file': ('../../escape.txt', b'safe', 'text/plain')},
+    )
+    assert traversal.status_code == 200
+    with SessionLocal() as db:
+        record = db.get(ChatAttachment, traversal.json()['id'])
+        assert record is not None
+        assert 'escape' not in record.storage_path
+        assert (TEST_ATTACHMENT_DIR / record.storage_path).read_bytes() == b'safe'
+
+
+def test_attachment_upload_rejects_invalid_files(client, monkeypatch):
+    user = signup(client, 'attachment-validation')
+    session = client.post('/api/customer/user/sessions', headers=headers(user)).json()
+    path = '/api/customer/attachment'
+    data = {'sessionId': session['sessionId']}
+
+    assert client.post(
+        path, headers=headers(user), data={'sessionId': 'S-missing'},
+        files={'file': ('note.txt', b'hello', 'text/plain')},
+    ).status_code == 404
+
+    empty = client.post(path, headers=headers(user), data=data,
+                        files={'file': ('empty.txt', b'', 'text/plain')})
+    assert empty.status_code == 400
+    assert empty.json()['message'] == 'empty file'
+
+    unsupported = client.post(path, headers=headers(user), data=data,
+                              files={'file': ('virus.exe', b'MZ', 'application/octet-stream')})
+    assert unsupported.status_code == 400
+    assert 'unsupported file type' in unsupported.json()['message']
+
+    monkeypatch.setattr(attachments, 'MAX_FILE_SIZE_BYTES', 4)
+    oversized = client.post(path, headers=headers(user), data=data,
+                            files={'file': ('big.txt', b'12345', 'text/plain')})
+    assert oversized.status_code == 400
+    assert 'file too large' in oversized.json()['message']
+
+    with SessionLocal() as db:
+        assert db.query(ChatAttachment).count() == 0
+
+
+def test_attachment_upload_parse_failure_and_truncation(client):
+    user = signup(client, 'attachment-parse')
+    session = client.post('/api/customer/user/sessions', headers=headers(user)).json()
+    path = '/api/customer/attachment'
+    data = {'sessionId': session['sessionId']}
+
+    failed = client.post(
+        path, headers=headers(user), data=data,
+        files={'file': ('broken.xlsx', b'not a real workbook', 'application/octet-stream')},
+    )
+    assert failed.status_code == 200
+    body = failed.json()
+    assert body['parseStatus'] == 'FAILED'
+    assert body['content'] == ''
+    assert body['errorMessage'] == 'parser unavailable for xlsx'
+
+    with SessionLocal() as db:
+        record = db.get(ChatAttachment, body['id'])
+        assert record is not None
+        assert record.parse_status == 'FAILED'
+        assert record.parsed_text is None
+        assert (TEST_ATTACHMENT_DIR / record.storage_path).read_bytes() == b'not a real workbook'
+
+    long_text = 'A' * (attachments.MAX_PARSED_CHARS + 5)
+    truncated = client.post(
+        path, headers=headers(user), data=data,
+        files={'file': ('long.txt', long_text.encode(), 'text/plain')},
+    )
+    assert truncated.status_code == 200
+    result = truncated.json()
+    assert result['parseStatus'] == 'SUCCESS'
+    assert result['content'] == 'A' * attachments.MAX_PARSED_CHARS + attachments.TRUNCATED_SUFFIX
+    with SessionLocal() as db:
+        record = db.get(ChatAttachment, result['id'])
+        assert record is not None
+        assert record.parsed_text == result['content']

@@ -16,6 +16,9 @@ class Settings:
     model_api_key: str = os.getenv('MODEL_API_KEY', '')
     ai_mode: str = os.getenv('AI_MODE', 'openai-compatible')
     support_token: str = os.getenv('SUPPORT_TOKEN', '')
+    attachment_dir: str = os.getenv(
+        'ATTACHMENT_DIR', str(Path(__file__).resolve().parent.parent / 'uploads' / 'attachments')
+    )
 
 
 settings = Settings()

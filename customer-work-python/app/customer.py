@@ -1,14 +1,14 @@
 import time
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import connections
+from . import attachments, connections
 from .db import get_db
 from .models import CsatSurvey, MemoryConsent, Message, MessageFeedback, Order, Ticket, TicketEvent, User
 from .memory import memory_store
@@ -146,6 +146,30 @@ async def publish_ticket_event(ticket: Ticket, event: TicketEvent) -> None:
             'ts': event.created_at_ms,
         },
     })
+
+
+@router.post('/attachment')
+async def upload_attachment(file: UploadFile = File(...), sessionId: str | None = Form(default=None),
+                            user: User = Depends(current_user), db: Session = Depends(get_db)):
+    session_id = sessionId or ''
+    if session_id.strip():
+        owned_session(db, user.id, session_id)
+    # 多读 1 字节即可识别超限，避免恶意超大文件整体进入内存。
+    data = await file.read(attachments.MAX_FILE_SIZE_BYTES + 1)
+    if len(data) > attachments.MAX_FILE_SIZE_BYTES:
+        raise HTTPException(
+            400,
+            f'file too large: exceeds {attachments.MAX_FILE_SIZE_BYTES} bytes, '
+            f'limit {attachments.MAX_FILE_SIZE_BYTES // (1024 * 1024)}MB',
+        )
+    try:
+        record = attachments.parse_and_store(
+            db, data=data, file_name=file.filename or '', session_id=session_id,
+            uploader_id=user.id, channel='user_chat',
+        )
+    except attachments.AttachmentValidationError as error:
+        raise HTTPException(400, str(error)) from None
+    return attachments.attachment_response(record)
 
 
 @router.post('/user/sessions')
