@@ -43,6 +43,16 @@ def headers(login):
     return {'Authorization': 'Bearer ' + login['token']}
 
 
+def chat_exchange(client, user, session_id, client_msg_id, content='你好'):
+    with client.websocket_connect('/ws/user?token=' + user['token']) as ws:
+        ws.send_json({'type': 'chat', 'data': {'sessionId': session_id, 'content': content, 'clientMsgId': client_msg_id}})
+        accepted = ws.receive_json()
+        completed = ws.receive_json()
+    assert accepted['type'] == 'chat_accepted'
+    assert completed['type'] == 'chat_done'
+    return accepted['data']['messageId'], completed['data']['messageId']
+
+
 def test_user_session_ownership_and_conflict(client):
     first = signup(client, 'first-user')
     second = signup(client, 'second-user')
@@ -263,3 +273,62 @@ def test_force_close_default_reason_and_ticket_ownership(client):
     assert client.post(f'/api/customer/user/tickets/{ticket_id}/close', headers=headers(owner), json={'force': True}).status_code == 409
     for action in ('reject', 'reopen', 'close'):
         assert client.post(f'/api/customer/user/tickets/{ticket_id}/{action}', headers=headers(outsider), json={}).status_code == 404
+
+def test_feedback_upsert_and_session_scope(client):
+    owner = signup(client, 'feedback-owner')
+    outsider = signup(client, 'feedback-outsider')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    other_session = client.post('/api/customer/user/sessions', headers=headers(outsider)).json()
+    _, bot_message_id = chat_exchange(client, owner, session['sessionId'], 'feedback-msg-1')
+    _, outsider_message_id = chat_exchange(client, outsider, other_session['sessionId'], 'feedback-msg-2')
+
+    path = '/api/customer/feedback'
+    # 未登录、非本人会话、跨会话/跨用户消息均被拒绝
+    assert client.post(path, json={'sessionId': session['sessionId'], 'messageId': bot_message_id, 'type': 'UP'}).status_code == 401
+    assert client.post(path, headers=headers(outsider),
+                       json={'sessionId': session['sessionId'], 'messageId': bot_message_id, 'type': 'UP'}).status_code == 404
+    assert client.post(path, headers=headers(owner),
+                       json={'sessionId': session['sessionId'], 'messageId': 'MSG-not-exists', 'type': 'UP'}).status_code == 404
+    assert client.post(path, headers=headers(owner),
+                       json={'sessionId': session['sessionId'], 'messageId': outsider_message_id, 'type': 'UP'}).status_code == 404
+
+    up = client.post(path, headers=headers(owner),
+                     json={'sessionId': session['sessionId'], 'messageId': bot_message_id, 'type': 'UP', 'comment': '答得清楚'})
+    assert up.status_code == 200
+    assert up.json()['messageId'] == bot_message_id
+    assert up.json()['sessionId'] == session['sessionId']
+    assert up.json()['type'] == 'UP'
+    assert up.json()['comment'] == '答得清楚'
+    assert up.json()['createdAtMs'] > 0
+
+    # 同一 messageId 重复提交按最新一次覆盖（允许改主意）
+    down = client.post(path, headers=headers(owner),
+                       json={'sessionId': session['sessionId'], 'messageId': bot_message_id, 'type': 'DOWN'})
+    assert down.status_code == 200
+    assert down.json()['type'] == 'DOWN'
+    assert down.json()['comment'] is None
+    assert down.json()['createdAtMs'] >= up.json()['createdAtMs']
+
+    listed = client.get(path, headers=headers(owner), params={'sessionId': session['sessionId']})
+    assert listed.status_code == 200
+    assert listed.json() == [down.json()]
+    assert client.get(path, headers=headers(outsider), params={'sessionId': session['sessionId']}).status_code == 404
+
+    detail = client.get(path + '/' + bot_message_id, headers=headers(owner))
+    assert detail.status_code == 200
+    assert detail.json() == down.json()
+    assert client.get(path + '/' + bot_message_id, headers=headers(outsider)).status_code == 404
+    assert client.get(path + '/MSG-not-exists', headers=headers(owner)).status_code == 404
+
+
+def test_feedback_validation_rejects_bad_payload(client):
+    user = signup(client, 'feedback-validation')
+    session = client.post('/api/customer/user/sessions', headers=headers(user)).json()
+    _, bot_message_id = chat_exchange(client, user, session['sessionId'], 'feedback-msg-3')
+    path = '/api/customer/feedback'
+    base = {'sessionId': session['sessionId'], 'messageId': bot_message_id}
+
+    assert client.post(path, headers=headers(user), json={**base, 'type': 'SIDEWAYS'}).status_code == 400
+    assert client.post(path, headers=headers(user), json={**base, 'type': 'UP', 'sessionId': '   '}).status_code == 400
+    assert client.post(path, headers=headers(user), json={**base, 'type': 'UP', 'comment': 'x' * 501}).status_code in (400, 422)
+    assert client.post(path, headers=headers(user), json={**base, 'type': 'UP', 'comment': 'x' * 500}).status_code == 200

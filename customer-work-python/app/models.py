@@ -90,3 +90,13 @@ class UserMemory(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
     content: Mapped[str] = mapped_column(String(500))
     created_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class MessageFeedback(Base):
+    """消息级点赞/点踩；以 messageId 为自然主键，重复提交按最新一次覆盖（upsert）。"""
+    __tablename__ = 'message_feedback'
+    message_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(40), index=True)
+    type: Mapped[str] = mapped_column(String(10))
+    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)

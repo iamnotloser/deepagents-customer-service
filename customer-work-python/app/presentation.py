@@ -1,4 +1,4 @@
-from .models import Message, Order, Ticket, TicketEvent
+from .models import Message, MessageFeedback, Order, Ticket, TicketEvent
 
 
 def ticket_view(t: Ticket) -> dict:
@@ -17,6 +17,11 @@ def message_view(m: Message) -> dict:
     return {'id': m.id, 'messageId': m.message_id, 'sessionId': m.session_id, 'ticketId': m.ticket_id,
             'senderType': m.sender_type, 'senderId': m.sender_id, 'content': m.content,
             'clientMsgId': m.client_msg_id, 'createdAtMs': m.created_at_ms}
+
+
+def feedback_view(f: MessageFeedback) -> dict:
+    return {'messageId': f.message_id, 'sessionId': f.session_id, 'type': f.type,
+            'comment': f.comment, 'createdAtMs': f.created_at_ms}
 
 
 def order_view(o: Order) -> dict:

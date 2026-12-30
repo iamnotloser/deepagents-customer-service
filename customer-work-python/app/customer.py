@@ -10,9 +10,9 @@ from sqlalchemy.orm import Session
 
 from . import connections
 from .db import get_db
-from .models import MemoryConsent, Message, Order, Ticket, TicketEvent, User
+from .models import MemoryConsent, Message, MessageFeedback, Order, Ticket, TicketEvent, User
 from .memory import memory_store
-from .presentation import event_view, message_view, order_view, ticket_view
+from .presentation import event_view, feedback_view, message_view, order_view, ticket_view
 from .security import current_user, issue_token, passwords
 
 router = APIRouter(prefix='/api/customer')
@@ -59,6 +59,13 @@ class ForgetInput(BaseModel):
 
 class AddMemoryInput(BaseModel):
     content: str = Field(min_length=1, max_length=500)
+
+
+class FeedbackInput(BaseModel):
+    sessionId: str = Field(max_length=64)
+    messageId: str = Field(max_length=64)
+    type: str = Field(max_length=10)
+    comment: str | None = Field(default=None, max_length=500)
 
 
 @router.post('/auth/register')
@@ -299,6 +306,61 @@ async def close(ticket_id: str, data: CloseRequest | None = None, user: User = D
     db.commit()
     await publish_ticket_event(ticket, event)
     return ticket_view(ticket)
+
+
+@router.post('/feedback')
+def submit_feedback(data: FeedbackInput, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    session_id, message_id = data.sessionId.strip(), data.messageId.strip()
+    if not session_id or not message_id:
+        raise HTTPException(400, 'sessionId 和 messageId 不能为空')
+    if data.type not in ('UP', 'DOWN'):
+        raise HTTPException(400, '反馈类型只能为 UP 或 DOWN')
+    # 先确认会话属于当前用户，再确认消息属于该会话；统一 404，避免伪造 messageId 污染他人反馈。
+    owned_session(db, user.id, session_id)
+    message = db.scalar(select(Message).where(Message.message_id == message_id, Message.session_id == session_id))
+    if message is None:
+        raise HTTPException(404, '消息不存在')
+    timestamp = now_ms()
+    feedback = db.get(MessageFeedback, message_id)
+    if feedback is None:
+        feedback = MessageFeedback(message_id=message_id, session_id=session_id, type=data.type,
+                                   comment=data.comment, created_at_ms=timestamp)
+        db.add(feedback)
+    else:
+        feedback.session_id = session_id
+        feedback.type = data.type
+        feedback.comment = data.comment
+        feedback.created_at_ms = timestamp
+    try:
+        db.commit()
+    except IntegrityError:
+        # 同一 messageId 的并发首提：回滚后覆盖已落库记录，保持按最新一次提交的 upsert 语义。
+        db.rollback()
+        feedback = db.get(MessageFeedback, message_id)
+        feedback.session_id = session_id
+        feedback.type = data.type
+        feedback.comment = data.comment
+        feedback.created_at_ms = timestamp
+        db.commit()
+    return feedback_view(feedback)
+
+
+@router.get('/feedback')
+def session_feedback(sessionId: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    owned_session(db, user.id, sessionId)
+    items = db.scalars(select(MessageFeedback).where(MessageFeedback.session_id == sessionId)
+                       .order_by(MessageFeedback.created_at_ms, MessageFeedback.message_id)).all()
+    return [feedback_view(item) for item in items]
+
+
+@router.get('/feedback/{message_id}')
+def feedback_detail(message_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    feedback = db.get(MessageFeedback, message_id)
+    # 非本人反馈与不存在的反馈统一 404，不泄露他人会话是否存在。
+    if feedback is None or db.scalar(select(Ticket.id).where(Ticket.session_id == feedback.session_id,
+                                                             Ticket.user_id == user.id)) is None:
+        raise HTTPException(404, '反馈不存在')
+    return feedback_view(feedback)
 
 
 @router.get('/user/orders')
