@@ -1,0 +1,123 @@
+import asyncio
+
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from . import agent, connections
+from .customer import new_id, now_ms
+from .db import SessionLocal
+from .models import Message, Ticket, TicketEvent
+from .presentation import message_view
+from .security import user_from_token
+
+router = APIRouter()
+
+
+@router.websocket('/ws/user')
+async def user_socket(ws: WebSocket):
+    token = ws.query_params.get('token', '')
+    with SessionLocal() as db:
+        try:
+            user_id = user_from_token(db, token).id
+        except HTTPException:
+            await ws.close(code=1008)
+            return
+    await ws.accept()
+    connections.connections[user_id].add(ws)
+    try:
+        while True:
+            frame = await ws.receive_json()
+            # Revalidate revocation and expiry for every frame, including heartbeats.
+            with SessionLocal() as db:
+                try:
+                    user_from_token(db, token)
+                except HTTPException:
+                    await ws.close(code=1008)
+                    return
+            if frame.get('type') == 'ping':
+                await ws.send_json({'type': 'pong', 'data': {}})
+                continue
+            if frame.get('type') != 'chat' or not isinstance(frame.get('data'), dict):
+                continue
+            data = frame['data']
+            session_id, content, client_id = data.get('sessionId'), data.get('content'), data.get('clientMsgId')
+            if not isinstance(session_id, str) or not isinstance(content, str) or not content.strip() or len(content.encode('utf-8')) > 65535 or not isinstance(client_id, str) or not 1 <= len(client_id) <= 80:
+                await ws.send_json({'type': 'error', 'data': {'message': '消息格式不正确', 'sessionId': session_id, 'clientMsgId': client_id, 'acceptance': 'REJECTED'}})
+                continue
+            with SessionLocal() as db:
+                ticket = db.scalar(select(Ticket).where(Ticket.session_id == session_id, Ticket.user_id == user_id).with_for_update())
+                if ticket is None or ticket.status not in ('AI_SERVING', 'WAITING_AGENT', 'PROCESSING', 'ON_HOLD'):
+                    await ws.send_json({'type': 'error', 'data': {'message': '会话不可用或已转人工', 'sessionId': session_id, 'clientMsgId': client_id, 'acceptance': 'REJECTED'}})
+                    continue
+                saved = db.scalar(select(Message).where(Message.session_id == session_id, Message.client_msg_id == client_id))
+                if saved and saved.content != content:
+                    await ws.send_json({'type': 'error', 'data': {'message': '消息标识已用于不同内容', 'sessionId': session_id, 'clientMsgId': client_id, 'acceptance': 'REJECTED'}})
+                    continue
+                duplicate = saved is not None
+                handoff_event = None
+                if not saved:
+                    saved = Message(message_id=new_id('MSG'), session_id=session_id, ticket_id=ticket.id,
+                                    sender_type='USER', sender_id=user_id, content=content, client_msg_id=client_id, created_at_ms=now_ms())
+                    db.add(saved)
+                    ticket.title = content[:50] if ticket.title == '客服咨询' else ticket.title
+                    ticket.updated_at_ms = saved.created_at_ms
+                    if ticket.status == 'AI_SERVING' and any(word in content for word in ('转人工', '人工客服', '人工服务', '真人客服', '找人工')):
+                        ticket.status = 'WAITING_AGENT'
+                        ticket.handoff_reason = '用户消息命中转人工关键词'
+                        handoff_event = TicketEvent(ticket_id=ticket.id, event_type='REQUEST_HANDOFF', from_status='AI_SERVING',
+                            to_status='WAITING_AGENT', actor_type='USER', note=ticket.handoff_reason, created_at_ms=saved.created_at_ms)
+                        db.add(handoff_event)
+                    try:
+                        db.commit()
+                    except IntegrityError:
+                        db.rollback()
+                        await ws.send_json({'type': 'error', 'data': {'message': '消息受理冲突，请核对后重试', 'sessionId': session_id, 'clientMsgId': client_id, 'acceptance': 'UNKNOWN'}})
+                        continue
+                ticket_id = ticket.id
+                status = ticket.status
+                handoff_event_id = handoff_event.id if handoff_event else None
+                receipt = {'clientMsgId': client_id, 'id': saved.id, 'messageId': saved.message_id,
+                           'sessionId': session_id, 'ticketId': ticket_id, 'ts': saved.created_at_ms}
+                # Limit context for now; the durable message history remains intact.
+                recent = db.scalars(select(Message).where(Message.session_id == session_id).order_by(Message.id.desc()).limit(20)).all()
+                history = [{'role': 'user' if m.sender_type == 'USER' else 'assistant', 'content': m.content}
+                           for m in reversed(recent) if m.sender_type in ('USER', 'BOT')]
+            await ws.send_json({'type': 'chat_accepted', 'data': receipt})
+            if duplicate:
+                continue
+            if handoff_event_id is not None:
+                await ws.send_json({'type': 'ticket_event', 'data': {'ticketId': ticket_id, 'eventId': handoff_event_id,
+                    'eventType': 'REQUEST_HANDOFF', 'fromStatus': 'AI_SERVING', 'toStatus': 'WAITING_AGENT',
+                    'actorType': 'USER', 'ts': now_ms()}})
+            if status != 'AI_SERVING':
+                await ws.send_json({'type': 'system', 'data': {'content': '已收到消息，请等待人工客服处理。',
+                    'sessionId': session_id, 'ticketId': ticket_id, 'ts': now_ms()}})
+                continue
+            try:
+                reply = await asyncio.wait_for(agent.answer(user_id, history), timeout=90)
+                with SessionLocal() as db:
+                    # A user may request a human while a model call is in flight.
+                    current_ticket = db.scalar(select(Ticket).where(Ticket.id == ticket_id).with_for_update())
+                    if not current_ticket or current_ticket.status != 'AI_SERVING':
+                        await ws.send_json({'type': 'system', 'data': {'content': '当前会话已转人工，请等待客服处理。',
+                            'sessionId': session_id, 'ticketId': ticket_id, 'ts': now_ms()}})
+                        continue
+                    bot = Message(message_id=new_id('MSG'), session_id=session_id, ticket_id=ticket_id,
+                                  sender_type='BOT', sender_id=None, content=reply, created_at_ms=now_ms())
+                    db.add(bot)
+                    db.commit()
+                    saved_bot = message_view(bot)
+                await ws.send_json({'type': 'chat_done', 'data': {'id': saved_bot['id'], 'messageId': saved_bot['messageId'],
+                    'clientMsgId': client_id, 'sessionId': session_id, 'ticketId': ticket_id, 'content': reply,
+                    'ts': saved_bot['createdAtMs'], 'finishReason': 'MODEL_STOP', 'traceId': '',
+                    'usage': {'inputTokens': None, 'outputTokens': None, 'cachedTokens': None, 'totalTokens': None, 'timeSeconds': None},
+                    'citations': [], 'taskPlan': []}})
+            except Exception:
+                # Do not disclose provider credentials, endpoint details, or raw user data.
+                await ws.send_json({'type': 'error', 'data': {'code': 'MODEL_ERROR', 'message': '模型调用失败，请稍后重试',
+                    'sessionId': session_id, 'clientMsgId': client_id, 'acceptance': 'ACCEPTED'}})
+    except WebSocketDisconnect:
+        return
+    finally:
+        connections.connections[user_id].discard(ws)

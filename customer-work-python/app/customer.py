@@ -1,0 +1,286 @@
+import time
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from .db import get_db
+from .models import MemoryConsent, Message, Order, Ticket, TicketEvent, User
+from .memory import memory_store
+from .presentation import event_view, message_view, order_view, ticket_view
+from .security import current_user, issue_token, passwords
+
+router = APIRouter(prefix='/api/customer')
+ACTIVE = ('AI_SERVING', 'WAITING_AGENT', 'PROCESSING', 'ON_HOLD', 'WAITING_CONFIRM')
+
+
+def now_ms() -> int:
+    return time.time_ns() // 1_000_000
+
+
+def new_id(prefix: str) -> str:
+    return f'{prefix}-{uuid4().hex}'
+
+
+class Register(BaseModel):
+    username: str = Field(min_length=3, max_length=64)
+    password: str = Field(min_length=6, max_length=64)
+    nickname: str = Field(default='', max_length=80)
+    phone: str = Field(default='', max_length=32)
+
+
+class Login(BaseModel):
+    username: str
+    password: str
+
+
+class Reason(BaseModel):
+    reason: str = Field(default='', max_length=1000)
+
+
+class ConsentInput(BaseModel):
+    granted: bool
+    consentVersion: str = Field(default='v1', max_length=40)
+
+
+class ForgetInput(BaseModel):
+    content: str = Field(min_length=1, max_length=500)
+
+
+class AddMemoryInput(BaseModel):
+    content: str = Field(min_length=1, max_length=500)
+
+
+@router.post('/auth/register')
+def register(data: Register, db: Session = Depends(get_db)):
+    username = data.username.strip()
+    if len(username) < 3:
+        raise HTTPException(400, '用户名长度至少为 3')
+    user = User(id=new_id('U'), username=username, password_hash=passwords.hash(data.password),
+                nickname=data.nickname.strip() or username, phone=data.phone)
+    db.add(user)
+    try:
+        db.flush()
+        db.add(Order(id=new_id('DEMO'), user_id=user.id, product_name='演示商品（非真实订单）',
+                     amount='99.00', status='SHIPPED', created_at_ms=now_ms()))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, '用户名已存在') from None
+    return {'userId': user.id}
+
+
+@router.post('/auth/login')
+def login(data: Login, db: Session = Depends(get_db)):
+    user = db.scalar(select(User).where(User.username == data.username.strip()))
+    if user is None or not passwords.verify(data.password, user.password_hash):
+        raise HTTPException(401, '用户名或密码错误')
+    token, expiry = issue_token(user)
+    return {'token': token, 'userId': user.id, 'nickname': user.nickname, 'expiresAtMs': expiry}
+
+
+@router.get('/auth/me')
+def me(user: User = Depends(current_user)):
+    return {'userId': user.id, 'username': user.username, 'nickname': user.nickname, 'phone': user.phone, 'avatarUrl': None}
+
+
+@router.post('/auth/revoke-sessions')
+def revoke(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    user = db.get(User, user.id)
+    user.session_epoch += 1
+    db.commit()
+    return {'revoked': True, 'sessionEpoch': user.session_epoch}
+
+
+def owned_ticket(db: Session, user_id: str, ticket_id: str) -> Ticket:
+    ticket = db.scalar(select(Ticket).where(Ticket.id == ticket_id, Ticket.user_id == user_id))
+    if ticket is None:
+        raise HTTPException(404, '工单不存在')
+    return ticket
+
+
+def owned_session(db: Session, user_id: str, session_id: str) -> Ticket:
+    ticket = db.scalar(select(Ticket).where(Ticket.session_id == session_id, Ticket.user_id == user_id))
+    if ticket is None:
+        raise HTTPException(404, '会话不存在')
+    return ticket
+
+
+@router.post('/user/sessions')
+def create_session(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    # Lock the user row to serialize concurrent session creation on MySQL.
+    db.scalar(select(User).where(User.id == user.id).with_for_update())
+    # MySQL repeatable-read may already have a snapshot from authentication;
+    # a locking read observes the latest committed active ticket after user-row lock.
+    existing = db.scalar(select(Ticket).where(Ticket.user_id == user.id, Ticket.status.in_(ACTIVE)).with_for_update())
+    if existing:
+        return JSONResponse(status_code=409, content={'message': '已有进行中的会话', 'sessionId': existing.session_id,
+                                                      'ticketId': existing.id, 'status': existing.status})
+    timestamp = now_ms()
+    ticket = Ticket(id=new_id('T'), session_id=new_id('S'), user_id=user.id, created_at_ms=timestamp, updated_at_ms=timestamp)
+    db.add(ticket)
+    db.flush()
+    db.add(TicketEvent(ticket_id=ticket.id, event_type='CREATE', from_status=None, to_status='AI_SERVING', actor_type='USER', created_at_ms=timestamp))
+    db.commit()
+    return {'sessionId': ticket.session_id, 'ticketId': ticket.id}
+
+
+@router.get('/user/tickets')
+def tickets(status: str | None = None, page: int = Query(default=1, ge=1), size: int = Query(default=20, ge=1, le=100),
+            user: User = Depends(current_user), db: Session = Depends(get_db)):
+    conditions = [Ticket.user_id == user.id]
+    if status:
+        conditions.append(Ticket.status == status)
+    total = db.scalar(select(func.count()).select_from(Ticket).where(*conditions))
+    items = db.scalars(select(Ticket).where(*conditions).order_by(Ticket.created_at_ms.desc()).offset((page - 1) * size).limit(size)).all()
+    return {'total': total, 'items': [ticket_view(t) for t in items]}
+
+
+@router.get('/user/tickets/{ticket_id}')
+def ticket_detail(ticket_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    ticket = owned_ticket(db, user.id, ticket_id)
+    events = db.scalars(select(TicketEvent).where(TicketEvent.ticket_id == ticket.id).order_by(TicketEvent.id)).all()
+    return {'ticket': ticket_view(ticket), 'events': [event_view(e) for e in events]}
+
+
+@router.get('/user/sessions/{session_id}/messages')
+def history(session_id: str, beforeId: int | None = None, limit: int = Query(default=50, ge=1, le=100),
+            user: User = Depends(current_user), db: Session = Depends(get_db)):
+    owned_session(db, user.id, session_id)
+    q = select(Message).where(Message.session_id == session_id)
+    if beforeId is not None:
+        q = q.where(Message.id < beforeId)
+    items = db.scalars(q.order_by(Message.id.desc()).limit(limit)).all()
+    return [message_view(m) for m in reversed(items)]
+
+
+@router.get('/user/sessions/{session_id}/receipts/{client_id}')
+def receipt(session_id: str, client_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    owned_session(db, user.id, session_id)
+    item = db.scalar(select(Message).where(Message.session_id == session_id, Message.client_msg_id == client_id,
+                                            Message.sender_type == 'USER', Message.sender_id == user.id))
+    return {'clientMsgId': client_id, 'message': message_view(item) if item else None}
+
+
+@router.post('/user/tickets/{ticket_id}/handoff')
+def handoff(ticket_id: str, data: Reason, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    ticket = owned_ticket(db, user.id, ticket_id)
+    db.refresh(ticket, with_for_update=True)
+    if ticket.status != 'AI_SERVING':
+        raise HTTPException(409, '当前工单状态不能申请转人工')
+    ticket.status = 'WAITING_AGENT'
+    ticket.handoff_reason = data.reason
+    ticket.updated_at_ms = now_ms()
+    db.add(TicketEvent(ticket_id=ticket.id, event_type='REQUEST_HANDOFF', from_status='AI_SERVING',
+                       to_status=ticket.status, actor_type='USER', note=data.reason, created_at_ms=ticket.updated_at_ms))
+    db.commit()
+    return ticket_view(ticket)
+
+
+@router.post('/user/tickets/{ticket_id}/confirm')
+def confirm(ticket_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    ticket = owned_ticket(db, user.id, ticket_id)
+    db.refresh(ticket, with_for_update=True)
+    if ticket.status != 'WAITING_CONFIRM':
+        raise HTTPException(409, '当前工单不需要确认')
+    timestamp = now_ms()
+    ticket.status, ticket.updated_at_ms = 'RESOLVED', timestamp
+    db.add(TicketEvent(ticket_id=ticket.id, event_type='CONFIRM', from_status='WAITING_CONFIRM',
+                       to_status='RESOLVED', actor_type='USER', created_at_ms=timestamp))
+    db.commit()
+    return ticket_view(ticket)
+
+
+@router.get('/user/orders')
+def orders(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return [order_view(o) for o in db.scalars(select(Order).where(Order.user_id == user.id)).all()]
+
+
+@router.get('/user/orders/{order_id}')
+def order_detail(order_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    order = db.scalar(select(Order).where(Order.id == order_id, Order.user_id == user.id))
+    if not order:
+        raise HTTPException(404, '订单不存在')
+    return order_view(order)
+
+
+def consent_view(consent: MemoryConsent | None) -> dict:
+    return {'granted': consent.granted if consent else False, 'consentVersion': consent.version if consent else None,
+            'grantedAtMs': consent.granted_at_ms if consent else None,
+            'withdrawnAtMs': consent.withdrawn_at_ms if consent else None,
+            'updatedAtMs': consent.updated_at_ms if consent else 0}
+
+
+@router.get('/user/privacy/memory-consent')
+def get_consent(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return consent_view(db.get(MemoryConsent, user.id))
+
+
+@router.put('/user/privacy/memory-consent')
+def update_consent(data: ConsentInput, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    db.scalar(select(User).where(User.id == user.id).with_for_update())
+    record = db.scalar(select(MemoryConsent).where(MemoryConsent.user_id == user.id).with_for_update())
+    timestamp = now_ms()
+    if not record:
+        record = MemoryConsent(user_id=user.id, granted=False, updated_at_ms=timestamp)
+        db.add(record)
+    record.granted, record.version, record.updated_at_ms = data.granted, data.consentVersion, timestamp
+    if data.granted:
+        record.granted_at_ms = timestamp
+    else:
+        record.withdrawn_at_ms = timestamp
+        memory_store.clear(db, user.id)
+    db.commit()
+    return consent_view(record)
+
+
+@router.get('/user/privacy/memory')
+def list_memories(limit: int = Query(default=50, ge=1, le=200), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    consent = db.get(MemoryConsent, user.id)
+    items = memory_store.list(db, user.id, limit) if consent and consent.granted else []
+    return {'memories': [m.content for m in items], 'facts': [], 'profile': '', 'count': len(items)}
+
+
+@router.post('/user/privacy/memory')
+def add_memory(data: AddMemoryInput, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    # Lock the same user row as consent withdrawal so a concurrent write cannot resurrect erased memory.
+    db.scalar(select(User).where(User.id == user.id).with_for_update())
+    record = db.scalar(select(MemoryConsent).where(MemoryConsent.user_id == user.id).with_for_update())
+    if not record or not record.granted:
+        raise HTTPException(403, '请先开启长期记忆授权')
+    content = data.content.strip()
+    if not content:
+        raise HTTPException(400, '记忆内容不能为空')
+    item = memory_store.add(db, user.id, content, now_ms())
+    db.commit()
+    return {'content': item.content, 'createdAtMs': item.created_at_ms}
+
+
+@router.get('/user/privacy/memory/export')
+def export_memories(limit: int = Query(default=200, ge=1, le=200), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    items = memory_store.list(db, user.id, limit)
+    return {'consent': consent_view(db.get(MemoryConsent, user.id)), 'memories': [m.content for m in items], 'facts': []}
+
+
+@router.post('/user/privacy/memory/forget')
+def forget_memory(data: ForgetInput, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    deleted = memory_store.forget(db, user.id, data.content)
+    db.commit()
+    return {'deleted': deleted > 0}
+
+
+@router.delete('/user/privacy/memory')
+def delete_memories(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    db.scalar(select(User).where(User.id == user.id).with_for_update())
+    memory_store.clear(db, user.id)
+    record = db.scalar(select(MemoryConsent).where(MemoryConsent.user_id == user.id).with_for_update())
+    if record:
+        record.granted = False
+        record.withdrawn_at_ms = now_ms()
+        record.updated_at_ms = record.withdrawn_at_ms
+    db.commit()
+    return {'deleted': True}

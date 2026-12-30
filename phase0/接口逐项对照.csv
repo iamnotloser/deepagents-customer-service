@@ -1,0 +1,571 @@
+﻿编号,服务,方法,路径,功能说明,标签,操作标识,参数（*必填）,请求体类型,响应类型,Java依据,目标,Python状态,差异及验证
+C-API-001,客服后端,GET,/api/customer/agent/after-sales/approvals,退款审批分页,坐席售后处理,approvals,query:status; query:orderId; query:page; query:size,,200:PageResultApprovalVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-002,客服后端,POST,/api/customer/agent/after-sales/approvals/{id}/approve,通过退款审批,坐席售后处理,approve_1,path:id*,application/json:HandleRequest,200:ApprovalVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-003,客服后端,POST,/api/customer/agent/after-sales/approvals/{id}/confirm-execution,登记退款已付出,坐席售后处理,confirmExecution,path:id*,,200:ApprovalVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-004,客服后端,POST,/api/customer/agent/after-sales/approvals/{id}/deny,拒绝退款审批,坐席售后处理,deny_1,path:id*,application/json:HandleRequest,200:ApprovalVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-005,客服后端,POST,/api/customer/agent/after-sales/approvals/{id}/sync,重新同步售后工单,坐席售后处理,syncWriteBack,path:id*,,200:ApprovalVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-006,客服后端,GET,/api/customer/agent/after-sales/invoices,发票申请分页,坐席售后处理,invoices,query:status; query:orderId; query:page; query:size,,200:PageResultInvoiceVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-007,客服后端,POST,/api/customer/agent/after-sales/invoices/{id}/issue,登记发票已开具,坐席售后处理,issueInvoice,path:id*,application/json:IssueInvoiceRequest,200:InvoiceVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-008,客服后端,POST,/api/customer/agent/after-sales/invoices/{id}/reject,驳回发票申请,坐席售后处理,rejectInvoice,path:id*,application/json:HandleRequest,200:InvoiceVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-009,客服后端,GET,/api/customer/agent/after-sales/requests,售后申请分页,坐席售后处理,requests,query:type; query:status; query:orderId; query:page; query:size,,200:PageResultAfterSalesRequestVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-010,客服后端,POST,/api/customer/agent/after-sales/requests/{refundNo}/approve,通过售后申请,坐席售后处理,approveRequest,path:refundNo*,application/json:HandleRequest,200:AfterSalesRequestVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-011,客服后端,POST,/api/customer/agent/after-sales/requests/{refundNo}/complete,登记售后申请已完成,坐席售后处理,completeRequest,path:refundNo*,application/json:HandleRequest,200:AfterSalesRequestVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-012,客服后端,POST,/api/customer/agent/after-sales/requests/{refundNo}/deny,拒绝售后申请,坐席售后处理,denyRequest,path:refundNo*,application/json:HandleRequest,200:AfterSalesRequestVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-013,客服后端,GET,/api/customer/agent/after-sales/summary,待办数量,坐席售后处理,summary_2,,,200:PendingSummary,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-014,客服后端,GET,/api/customer/agent/orders,订单分页,坐席订单,page,query:userId; query:username; query:orderId; query:status; query:page; query:size,,200:PageResultAgentOrderVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-015,客服后端,GET,/api/customer/agent/orders/{orderId},订单详情,坐席订单,detail_2,path:orderId*,,200:AgentOrderDetailVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-016,客服后端,POST,/api/customer/agent/orders/{orderId}/cancel,取消订单,坐席订单,cancel,path:orderId*,application/json:CancelRequest,,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-017,客服后端,POST,/api/customer/agent/orders/{orderId}/modify-address,修改收货地址,坐席订单,modifyAddress,path:orderId*,application/json:ModifyAddressRequest,,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-018,客服后端,GET,/api/customer/agent/tickets,工单队列,坐席工单,listTickets_1,query:status; query:assignee; query:category; query:priority; query:page; query:size,,200:object,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-019,客服后端,GET,/api/customer/agent/tickets/{id},工单详情,坐席工单,getTicket_1,path:id*,,200:object,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-020,客服后端,GET,/api/customer/agent/tickets/{id}/assist,,agent-ticket-assist-controller,assist_1,path:id*,,200:TicketAssistView,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-021,客服后端,PUT,/api/customer/agent/tickets/{id}/category,变更分类,坐席工单,changeCategory,path:id*,application/json:CategoryRequest,200:Ticket,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-022,客服后端,POST,/api/customer/agent/tickets/{id}/claim,抢单,坐席工单,claim_1,path:id*,,200:Ticket,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-023,客服后端,POST,/api/customer/agent/tickets/{id}/close,关闭工单,坐席工单,close_1,path:id*,application/json:NoteRequest,200:Ticket,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-024,客服后端,GET,/api/customer/agent/tickets/{id}/execution,,agent-ticket-assist-controller,execution,path:id*,,200:TicketExecutionView,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-025,客服后端,POST,/api/customer/agent/tickets/{id}/hold,挂起,坐席工单,hold,path:id*,application/json:NoteRequest,200:Ticket,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-026,客服后端,GET,/api/customer/agent/tickets/{id}/messages,工单消息回放,坐席工单,messages_1,path:id*; query:beforeId; query:limit,,200:数组<ChatMessage>,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-027,客服后端,PUT,/api/customer/agent/tickets/{id}/priority,变更优先级,坐席工单,changePriority,path:id*,application/json:PriorityRequest,200:Ticket,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-028,客服后端,GET,/api/customer/agent/tickets/{id}/receipts/{clientMsgId},核对本人回复回执,坐席工单,receipt_1,path:id*; path:clientMsgId*,,200:Receipt,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-029,客服后端,POST,/api/customer/agent/tickets/{id}/reply,坐席回复,坐席工单,reply,path:id*,application/json:ReplyRequest,200:ChatMessage,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-030,客服后端,POST,/api/customer/agent/tickets/{id}/resolve,标记处理完毕,坐席工单,resolve_1,path:id*,application/json:NoteRequest,200:Ticket,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-031,客服后端,POST,/api/customer/agent/tickets/{id}/resume,恢复处理,坐席工单,resume,path:id*,,200:Ticket,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-032,客服后端,POST,/api/customer/agent/tickets/{id}/transfer,转派,坐席工单,transfer,path:id*,application/json:TransferRequest,200:Ticket,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-033,客服后端,POST,/api/customer/agui,AG-UI 协议对话(SSE),智能客服,agui,,application/json:ChatRequest,200:数组<string>,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-034,客服后端,GET,/api/customer/analytics/business,业务数据分析报表,业务数据分析,business,query:windowStartMs; query:windowEndMs; query:tenantId,,200:BusinessAnalyticsReport,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-035,客服后端,GET,/api/customer/approvals,审批单列表,人工审批,list_3,query:status,,200:数组<ApprovalRequest>,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-036,客服后端,GET,/api/customer/approvals/{id},审批单详情,人工审批,get_2,path:id*,,200:ApprovalRequest,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-037,客服后端,POST,/api/customer/approvals/{id}/approve,放行审批单,人工审批,approve,path:id*; query:operator,,200:ApprovalRequest,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-038,客服后端,POST,/api/customer/approvals/{id}/deny,拒绝审批单,人工审批,deny,path:id*; query:operator; query:note,,200:ApprovalRequest,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-039,客服后端,POST,/api/customer/assist,坐席辅助建议,坐席辅助与质检,assist,query:message*,,200:AssistSuggestion,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-040,客服后端,GET,/api/customer/assist/summary,会话总结建议,坐席辅助与质检,summary_1,query:sessionId*,,200:ConversationSummary,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-041,客服后端,POST,/api/customer/attachment,上传聊天附件,聊天附件,upload,,multipart/form-data:object,200:AttachmentResponse,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-042,客服后端,POST,/api/customer/auth/avatar,上传头像,用户账户,uploadAvatar,header:Authorization,multipart/form-data:object,200:object,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-043,客服后端,POST,/api/customer/auth/login,登录,用户账户,login,,application/json:LoginRequest,200:object,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-044,客服后端,GET,/api/customer/auth/me,当前登录信息,用户账户,me,header:Authorization,,200:object,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-045,客服后端,POST,/api/customer/auth/register,注册,用户账户,register,,application/json:RegisterRequest,200:object,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-046,客服后端,POST,/api/customer/auth/revoke-sessions,撤销全部登录态,用户账户,revokeSessions,header:Authorization,,200:object,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-047,客服后端,POST,/api/customer/chat,同步对话,智能客服,chat,,application/json:ChatRequest,200:ChatResponse,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-048,客服后端,POST,/api/customer/chat/stream,流式对话(SSE),智能客服,chatStream,,application/json:ChatRequest,200:数组<ServerSentEventObject>,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-049,客服后端,POST,/api/customer/consult,多 Agent 协作咨询,智能客服,consult,,application/json:ChatRequest,200:string,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-050,客服后端,GET,/api/customer/csat/summary,满意度汇总,满意度调查,summary,query:scopeId; query:windowStartMs; query:windowEndMs,,200:CsatSummary,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-051,客服后端,GET,/api/customer/csat/{sessionId},查询调查状态,满意度调查,status,path:sessionId*,,200:CsatSurvey,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-052,客服后端,POST,/api/customer/csat/{sessionId},提交满意度评分,满意度调查,submit_1,path:sessionId*; query:score*; query:comment,,200:CsatSurvey,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-053,客服后端,GET,/api/customer/diagnostics/session/{sessionId},会话诊断全景,故障诊断,diagnose,path:sessionId*; query:auditLimit; query:factLimit,,200:SessionDiagnostic,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-054,客服后端,GET,/api/customer/diagnostics/session/{sessionId}/audit,审计事件下钻,故障诊断,audit,path:sessionId*; query:limit,,200:数组<AuditRecord>,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-055,客服后端,POST,/api/customer/eval/intent,跑意图评测标准集,评测,runIntent,query:trigger; query:remark,,200:EvalComparison,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-056,客服后端,POST,/api/customer/eval/quality,跑回复质量评测标准集,评测,runQuality,query:trigger; query:remark,,200:EvalComparison,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-057,客服后端,GET,/api/customer/eval/runs,最近运行记录,评测,recent,query:type*; query:limit,,200:数组<EvalRun>,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-058,客服后端,GET,/api/customer/eval/runs/{runId},单次运行详情,评测,detail_1,path:runId*,,200:EvalRun,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-059,客服后端,GET,/api/customer/eval/runs/{runId}/comparison,与上一版的对比,评测,comparison,path:runId*,,200:EvalComparison,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-060,客服后端,GET,/api/customer/feedback,查询某会话全部反馈,用户反馈,listBySession,query:sessionId*,,200:数组<MessageFeedback>,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-061,客服后端,POST,/api/customer/feedback,提交消息反馈,用户反馈,submit,,application/json:FeedbackRequest,200:MessageFeedback,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-062,客服后端,GET,/api/customer/feedback/{messageId},查询单条消息反馈,用户反馈,get_1,path:messageId*,,200:MessageFeedback,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-063,客服后端,POST,/api/customer/forms/refund,提交一轮退款信息,退款信息收集,collect,,application/json:ChatRequest,200:object,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-064,客服后端,GET,/api/customer/handoffs,工单列表,人机切换,list_2,query:status,,200:数组<HandoffTicket>,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-065,客服后端,GET,/api/customer/handoffs/{id},工单详情,人机切换,get,path:id*,,200:HandoffTicket,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-066,客服后端,POST,/api/customer/handoffs/{id}/claim,坐席接单,人机切换,claim,path:id*,,200:HandoffTicket,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-067,客服后端,POST,/api/customer/handoffs/{id}/resolve,结案回收给 AI,人机切换,resolve,path:id*; query:note,,200:HandoffTicket,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-068,客服后端,GET,/api/customer/handoffs/{id}/routing-suggestions,工单智能分配推荐,人机切换,routingSuggestions,path:id*,,200:数组<SeatRecommendation>,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-069,客服后端,GET,/api/customer/health,健康检查,智能客服,health,,,200:string,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-070,客服后端,POST,/api/customer/intent,结构化意图识别,智能客服,classifyIntent,,application/json:ChatRequest,200:IntentResult,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-071,客服后端,POST,/api/customer/notify/order-status,订单状态主动通知,主动服务,notifyOrderStatus,query:orderId*; query:status*; query:target*,,200:string,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-072,客服后端,POST,/api/customer/notify/survey,满意度回访,主动服务,sendSurvey,query:orderId*; query:target*,,200:string,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-073,客服后端,POST,/api/customer/quality/inspect,会话质检,坐席辅助与质检,inspect,query:sessionId,application/json:数组<string>,200:QualityReport,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-074,客服后端,DELETE,/api/customer/session/{sessionId},结束会话,智能客服,endSession,path:sessionId*,,200:string,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-075,客服后端,POST,/api/customer/session/{sessionId}/interrupt,安全中断会话,智能客服,interrupt,path:sessionId*,,200:string,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-076,客服后端,GET,/api/customer/user/orders,我的订单列表,用户订单,list_1,,,200:数组<OrderView>,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-077,客服后端,GET,/api/customer/user/orders/{orderId},订单详情,用户订单,detail,path:orderId*,,200:OrderView,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-078,客服后端,DELETE,/api/customer/user/privacy/memory,删除本人长期记忆,用户隐私,deleteMemory,,,,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-079,客服后端,GET,/api/customer/user/privacy/memory,查看本人长期记忆,用户隐私,memories,query:limit,,200:MemoryListResponse,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-080,客服后端,GET,/api/customer/user/privacy/memory-consent,查询长期记忆同意状态,用户隐私,consent,,,200:MemoryConsentResponse,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-081,客服后端,PUT,/api/customer/user/privacy/memory-consent,授权或撤回长期记忆,用户隐私,updateConsent,,application/json:MemoryConsentRequest,200:MemoryConsentResponse,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-082,客服后端,GET,/api/customer/user/privacy/memory/export,导出本人长期记忆,用户隐私,exportMemory,query:limit,,200:MemoryExportResponse,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-083,客服后端,POST,/api/customer/user/privacy/memory/forget,删除一条记忆,用户隐私,forget,,application/json:MemoryForgetRequest,200:MemoryForgetResponse,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-084,客服后端,GET,/api/customer/user/quota,我的额度,用户额度,myQuota,,,200:object,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-085,客服后端,POST,/api/customer/user/sessions,新建会话,用户工单,createSession,,,200:object,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-086,客服后端,GET,/api/customer/user/sessions/{sessionId}/messages,会话消息回放,用户工单,messages,path:sessionId*; query:beforeId; query:limit,,200:数组<ChatMessage>,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-087,客服后端,GET,/api/customer/user/sessions/{sessionId}/messages/{messageId}/sources,,user-message-source-controller,sources,path:sessionId*; path:messageId*,,200:数组<UserMessageSource>,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-088,客服后端,GET,/api/customer/user/sessions/{sessionId}/messages/{messageId}/sources/{sourceIndex},,user-message-source-controller,preview,path:sessionId*; path:messageId*; path:sourceIndex*,,200:UserMessageSourcePreview,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-089,客服后端,GET,/api/customer/user/sessions/{sessionId}/receipts/{clientMsgId},,用户工单,receipt,path:sessionId*; path:clientMsgId*,,200:MessageReceipt,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-090,客服后端,GET,/api/customer/user/sessions/{sessionId}/refund-approvals,本会话的退款审批办理记录,user-refund-approval-controller,list,path:sessionId*; query:page; query:size,,200:PageResultRefundApprovalView,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-091,客服后端,GET,/api/customer/user/tickets,我的工单分页,用户工单,listTickets,query:status; query:page; query:size,,200:object,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-092,客服后端,GET,/api/customer/user/tickets/{id},工单详情,用户工单,getTicket,path:id*,,200:object,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-093,客服后端,POST,/api/customer/user/tickets/{id}/close,关闭工单,用户工单,close,path:id*,application/json:CloseRequest,200:Ticket,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-094,客服后端,POST,/api/customer/user/tickets/{id}/confirm,确认解决,用户工单,confirm,path:id*,,200:Ticket,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-095,客服后端,POST,/api/customer/user/tickets/{id}/handoff,请求转人工,用户工单,handoff,path:id*,application/json:ReasonRequest,200:Ticket,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-096,客服后端,POST,/api/customer/user/tickets/{id}/reject,驳回,用户工单,reject,path:id*,application/json:ReasonRequest,200:Ticket,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+C-API-097,客服后端,POST,/api/customer/user/tickets/{id}/reopen,重新打开,用户工单,reopen,path:id*,application/json:ReasonRequest,200:object,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-001,运营后台,GET,/api/agent-call-stats/page,,agent-call-stats-controller,page_25,query:query*,,200:ResultAgentCallStatsPageVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-002,运营后台,GET,/api/agent-call-stats/summary,,agent-call-stats-controller,summary_3,query:query*,,200:ResultAgentCallStatsSummaryVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-003,运营后台,GET,/api/agent-call-stats/trend,,agent-call-stats-controller,trend,query:query*,,200:ResultListAgentCallTrendVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-004,运营后台,DELETE,/api/agent-call-stats/{id},,agent-call-stats-controller,delete_23,path:id*; query:source,,200:ResultBoolean,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-005,运营后台,GET,/api/agent-call-stats/{id},,agent-call-stats-controller,detail_8,path:id*; query:source,,200:ResultAgentCallStatsDetailVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-006,运营后台,POST,/api/agent-call-stats/{id}/replay,,agent-call-stats-controller,replay,path:id*; query:source,application/json:AgentReplayExecuteRequest,200:ResultAgentReplayExecutionVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-007,运营后台,GET,/api/agent-call-stats/{id}/replay-manifest,,agent-call-stats-controller,replayManifest,path:id*; query:source,,200:ResultAgentCallReplayManifestVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-008,运营后台,GET,/api/aiconfig/agent,,agent-controller,page_23,query:query*,,200:ResultPageResultAgentVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-009,运营后台,POST,/api/aiconfig/agent,,agent-controller,create_23,,application/json:AgentSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-010,运营后台,GET,/api/aiconfig/agent-drafts,,agent-draft-controller,list_16,,,200:ResultListAgentDraftVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-011,运营后台,GET,/api/aiconfig/agent-drafts/{draftId}/trials,,agent-draft-trial-controller,list_17,path:draftId*,,200:ResultListAgentDraftTrialSummary,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-012,运营后台,GET,/api/aiconfig/agent-drafts/{draftId}/trials/preview,,agent-draft-trial-controller,preview_3,path:draftId*,,200:ResultPreview,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-013,运营后台,GET,/api/aiconfig/agent-drafts/{draftId}/trials/{trialId},,agent-draft-trial-controller,get_18,path:draftId*; path:trialId*,,200:ResultAgentDraftTrialView,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-014,运营后台,PUT,/api/aiconfig/agent-drafts/{draftId}/trials/{trialId},,agent-draft-trial-controller,start,path:draftId*; path:trialId*,application/json:AgentDraftTrialRequest,200:ResultAgentDraftTrialView,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-015,运营后台,DELETE,/api/aiconfig/agent-drafts/{id},,agent-draft-controller,delete_22,path:id*; query:expectedVersion*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-016,运营后台,GET,/api/aiconfig/agent-drafts/{id},,agent-draft-controller,get_17,path:id*,,200:ResultAgentDraftVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-017,运营后台,PUT,/api/aiconfig/agent-drafts/{id},,agent-draft-controller,save_1,path:id*,application/json:AgentDraftSaveRequest,200:ResultAgentDraftVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-018,运营后台,GET,/api/aiconfig/agent-task/page,,agent-task-controller,page_24,query:query*,,200:ResultIPageAgentTaskVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-019,运营后台,GET,/api/aiconfig/agent-task/statuses,,agent-task-controller,statuses,,,200:ResultString[],运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-020,运营后台,GET,/api/aiconfig/agent-task/{taskId},,agent-task-controller,get_16,path:taskId*,,200:ResultAgentTaskVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-021,运营后台,POST,/api/aiconfig/agent-task/{taskId}/cancel,,agent-task-controller,cancel_2,path:taskId*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-022,运营后台,GET,/api/aiconfig/agent/{agentId}/publication-check,,agent-publication-check-controller,check,path:agentId*,,200:ResultAgentPublicationCheck,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-023,运营后台,DELETE,/api/aiconfig/agent/{id},,agent-controller,delete_21,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-024,运营后台,GET,/api/aiconfig/agent/{id},,agent-controller,get_15,path:id*,,200:ResultAgentVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-025,运营后台,PUT,/api/aiconfig/agent/{id},,agent-controller,update_21,path:id*; header:X-Agent-Revision,application/json:AgentSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-026,运营后台,PUT,/api/aiconfig/agent/{id}/disable,,agent-controller,disable_1,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-027,运营后台,PUT,/api/aiconfig/agent/{id}/enable,,agent-controller,enable_1,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-028,运营后台,DELETE,/api/aiconfig/agent/{id}/memory,,agent-controller,clearMemory,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-029,运营后台,GET,/api/aiconfig/agent/{id}/memory,,agent-controller,memory,path:id*,,200:ResultAgentMemoryVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-030,运营后台,GET,/api/aiconfig/channel-binding,,channel-binding-controller,list_15,,,200:ResultListChannelBindingVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-031,运营后台,POST,/api/aiconfig/channel-binding,,channel-binding-controller,create_22,,application/json:ChannelBindingSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-032,运营后台,POST,/api/aiconfig/channel-binding/{channelCode}/republish,,channel-binding-controller,republish,path:channelCode*,,200:ResultString,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-033,运营后台,DELETE,/api/aiconfig/channel-binding/{id},,channel-binding-controller,delete_20,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-034,运营后台,PUT,/api/aiconfig/channel-binding/{id},,channel-binding-controller,update_20,path:id*,application/json:ChannelBindingSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-035,运营后台,POST,/api/aiconfig/knowledge-base,,knowledge-base-controller,create_20,,application/json:KnowledgeBaseSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-036,运营后台,GET,/api/aiconfig/knowledge-base/options,,knowledge-base-controller,options_2,,,200:ResultListKnowledgeBaseOptionVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-037,运营后台,GET,/api/aiconfig/knowledge-base/page,,knowledge-base-controller,page_22,query:query*,,200:ResultPageResultKnowledgeBaseVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-038,运营后台,DELETE,/api/aiconfig/knowledge-base/{id},,knowledge-base-controller,delete_19,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-039,运营后台,GET,/api/aiconfig/knowledge-base/{id},,knowledge-base-controller,get_14,path:id*,,200:ResultKnowledgeBaseVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-040,运营后台,PUT,/api/aiconfig/knowledge-base/{id},,knowledge-base-controller,update_19,path:id*,application/json:KnowledgeBaseSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-041,运营后台,GET,/api/aiconfig/knowledge-base/{id}/projections,,knowledge-base-controller,projections,path:id*,,200:ResultListKnowledgeProjectionVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-042,运营后台,PUT,/api/aiconfig/knowledge-base/{id}/status,,knowledge-base-controller,updateStatus,path:id*; query:status*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-043,运营后台,POST,/api/aiconfig/knowledge-base/{id}/test-connectivity,,knowledge-base-controller,testConnectivity_2,path:id*,,200:ResultKnowledgeBaseTestResult,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-044,运营后台,GET,/api/aiconfig/knowledge-base/{id}/versions,,knowledge-base-controller,versions_4,path:id*,,200:ResultListKnowledgeBaseVersionVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-045,运营后台,POST,/api/aiconfig/knowledge-base/{id}/versions/{versionId}/project,,knowledge-base-controller,project,path:id*; path:versionId*,,200:ResultKnowledgeProjectionResult,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-046,运营后台,GET,/api/aiconfig/knowledge-base/{id}/versions/{versionId}/publish-check,,knowledge-base-controller,publishCheck,path:id*; path:versionId*,,200:ResultKnowledgePublishCheckVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-047,运营后台,GET,/api/aiconfig/knowledge-base/{knowledgeBaseId}/sources,,knowledge-source-controller,list_14,path:knowledgeBaseId*,,200:ResultListKnowledgeSourceVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-048,运营后台,POST,/api/aiconfig/knowledge-base/{knowledgeBaseId}/sources,,knowledge-source-controller,create_21,path:knowledgeBaseId*,application/json:KnowledgeSourceSaveRequest,200:ResultLong,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-049,运营后台,DELETE,/api/aiconfig/knowledge-base/{knowledgeBaseId}/sources/{sourceId},,knowledge-source-controller,delete_18,path:knowledgeBaseId*; path:sourceId*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-050,运营后台,PUT,/api/aiconfig/knowledge-base/{knowledgeBaseId}/sources/{sourceId},,knowledge-source-controller,update_18,path:knowledgeBaseId*; path:sourceId*,application/json:KnowledgeSourceSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-051,运营后台,GET,/api/aiconfig/knowledge-base/{knowledgeBaseId}/sources/{sourceId}/documents/lineage,,knowledge-source-controller,lineage,path:knowledgeBaseId*; path:sourceId*; query:externalId*,,200:ResultListKnowledgeDocumentRevisionVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-052,运营后台,POST,/api/aiconfig/knowledge-base/{knowledgeBaseId}/sources/{sourceId}/sync,,knowledge-source-controller,sync,path:knowledgeBaseId*; path:sourceId*,application/json:KnowledgeSyncRequest,200:ResultKnowledgeSyncRunVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-053,运营后台,GET,/api/aiconfig/knowledge-base/{knowledgeBaseId}/sources/{sourceId}/sync-runs,,knowledge-source-controller,runs_1,path:knowledgeBaseId*; path:sourceId*,,200:ResultListKnowledgeSyncRunVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-054,运营后台,GET,/api/aiconfig/knowledge-base/{knowledgeBaseId}/versions/{versionId}/documents,,knowledge-version-preview-controller,documents,path:knowledgeBaseId*; path:versionId*; query:pageNum,,200:ResultPageResultKnowledgeVersionDocumentVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-055,运营后台,GET,/api/aiconfig/knowledge-base/{knowledgeBaseId}/versions/{versionId}/documents/{revisionId}/preview,,knowledge-version-preview-controller,preview_2,path:knowledgeBaseId*; path:versionId*; path:revisionId*,,200:ResultKnowledgeDocumentPreviewVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-056,运营后台,GET,/api/aiconfig/mcp,,mcp-controller,page_21,query:query*,,200:ResultPageResultMcpVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-057,运营后台,POST,/api/aiconfig/mcp,,mcp-controller,create_19,,application/json:McpSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-058,运营后台,DELETE,/api/aiconfig/mcp/{id},,mcp-controller,delete_17,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-059,运营后台,GET,/api/aiconfig/mcp/{id},,mcp-controller,get_13,path:id*,,200:ResultMcpVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-060,运营后台,PUT,/api/aiconfig/mcp/{id},,mcp-controller,update_17,path:id*,application/json:McpSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-061,运营后台,GET,/api/aiconfig/mcp/{id}/contract,,mcp-controller,latestContract,path:id*,,200:ResultMcpContractSnapshotVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-062,运营后台,POST,/api/aiconfig/mcp/{id}/contract/capture,,mcp-controller,captureContract,path:id*,,200:ResultMcpContractSnapshotVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-063,运营后台,GET,/api/aiconfig/mcp/{id}/contract/history,,mcp-controller,contractHistory,path:id*; query:limit,,200:ResultListMcpContractSnapshotVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-064,运营后台,POST,/api/aiconfig/mcp/{id}/debug/call,,mcp-controller,debugCall,path:id*,application/json:McpDebugCallRequest,200:ResultMcpDebugCallResult,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-065,运营后台,POST,/api/aiconfig/mcp/{id}/debug/tools,,mcp-controller,debugTools,path:id*,,200:ResultListMcpDebugToolVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-066,运营后台,POST,/api/aiconfig/mcp/{id}/test-connectivity,,mcp-controller,testConnectivity_1,path:id*,,200:ResultMcpTestResult,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-067,运营后台,GET,/api/aiconfig/model,,model-config-controller,page_20,query:query*,,200:ResultPageResultModelVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-068,运营后台,POST,/api/aiconfig/model,,model-config-controller,create_16,,application/json:ModelSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-069,运营后台,GET,/api/aiconfig/model-experiments,,model-experiment-controller,list_13,query:agentId; query:status,,200:ResultListModelExperimentVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-070,运营后台,POST,/api/aiconfig/model-experiments,,model-experiment-controller,create_18,,application/json:ModelExperimentCreateRequest,200:ResultModelExperimentVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-071,运营后台,GET,/api/aiconfig/model-experiments/{id},,model-experiment-controller,get_12,path:id*,,200:ResultModelExperimentVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-072,运营后台,GET,/api/aiconfig/model-experiments/{id}/arm-evaluations,,model-experiment-controller,armEvaluations,path:id*,,200:ResultListModelExperimentArmEvalVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-073,运营后台,GET,/api/aiconfig/model-experiments/{id}/events,,model-experiment-controller,events,path:id*,,200:ResultListModelExperimentEventVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-074,运营后台,GET,/api/aiconfig/model-experiments/{id}/metrics,,model-experiment-controller,metrics,path:id*,,200:ResultModelExperimentMetricsVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-075,运营后台,POST,/api/aiconfig/model-experiments/{id}/start,,model-experiment-controller,start_1,path:id*,,200:ResultModelExperimentVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-076,运营后台,POST,/api/aiconfig/model-experiments/{id}/stop,,model-experiment-controller,stop,path:id*,application/json:ModelExperimentStopRequest,200:ResultModelExperimentVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-077,运营后台,GET,/api/aiconfig/model-routing-policies,,model-routing-policy-controller,list_12,,,200:ResultListModelRoutePolicyVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-078,运营后台,POST,/api/aiconfig/model-routing-policies,,model-routing-policy-controller,create_17,,application/json:ModelRoutePolicyCreateRequest,200:ResultModelRoutePolicyVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-079,运营后台,GET,/api/aiconfig/model-routing-policies/{id},,model-routing-policy-controller,get_11,path:id*,,200:ResultModelRoutePolicyVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-080,运营后台,POST,/api/aiconfig/model-routing-policies/{id}/dry-run,,model-routing-policy-controller,dryRun,path:id*,application/json:ModelRouteDryRunRequest,200:ResultModelRouteDryRunVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-081,运营后台,GET,/api/aiconfig/model-routing-policies/{id}/versions,,model-routing-policy-controller,versions_3,path:id*,,200:ResultListModelRouteVersionVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-082,运营后台,POST,/api/aiconfig/model-routing-policies/{id}/versions,,model-routing-policy-controller,createVersion_1,path:id*,application/json:ModelRouteVersionCreateRequest,200:ResultModelRouteVersionVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-083,运营后台,POST,/api/aiconfig/model-routing-policies/{id}/versions/validate,,model-routing-policy-controller,validate,path:id*,application/json:ModelRouteVersionCreateRequest,200:ResultModelRouteValidationVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-084,运营后台,PUT,/api/aiconfig/model-routing-policies/{id}/versions/{versionId}/activate,,model-routing-policy-controller,activate,path:id*; path:versionId*,,200:ResultModelRoutePolicyVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-085,运营后台,GET,/api/aiconfig/model/asset-options,,model-config-controller,assetOptions,,,200:ResultListModelAssetOptionVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-086,运营后台,DELETE,/api/aiconfig/model/{id},,model-config-controller,delete_16,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-087,运营后台,GET,/api/aiconfig/model/{id},,model-config-controller,get_10,path:id*,,200:ResultModelVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-088,运营后台,PUT,/api/aiconfig/model/{id},,model-config-controller,update_16,path:id*,application/json:ModelSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-089,运营后台,GET,/api/aiconfig/model/{id}/certification,,model-config-controller,certification,path:id*,,200:ResultModelCertificationVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-090,运营后台,GET,/api/aiconfig/model/{id}/certification-runs,,model-config-controller,certificationHistory,path:id*,,200:ResultListModelCertificationVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-091,运营后台,POST,/api/aiconfig/model/{id}/certifications,,model-config-controller,certify,path:id*,application/json:ModelCertificationRequest,200:ResultModelCertificationVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-092,运营后台,PUT,/api/aiconfig/model/{id}/credential,,model-config-controller,rotateCredential,path:id*,application/json:SecretRotationRequest,200:ResultSecretMetadataVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-093,运营后台,GET,/api/aiconfig/model/{id}/health,,model-config-controller,health,path:id*,,200:ResultModelHealthSnapshotVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-094,运营后台,POST,/api/aiconfig/model/{id}/health-checks,,model-config-controller,healthCheck,path:id*,,200:ResultModelTestResult,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-095,运营后台,GET,/api/aiconfig/model/{id}/health-events,,model-config-controller,healthEvents,path:id*; query:limit,,200:ResultListModelHealthEventVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-096,运营后台,PUT,/api/aiconfig/model/{id}/health-override,,model-config-controller,overrideHealth,path:id*,application/json:ModelHealthOverrideRequest,200:ResultModelHealthSnapshotVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-097,运营后台,GET,/api/aiconfig/model/{id}/impact,,model-config-controller,impact,path:id*; query:action,,200:ResultModelImpactVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-098,运营后台,POST,/api/aiconfig/model/{id}/test-connectivity,,model-config-controller,testConnectivity,path:id*,,200:ResultModelTestResult,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-099,运营后台,GET,/api/aiconfig/runtime-publish/gate/policies,,eval-release-gate-controller,policies,,,200:ResultListEvalGatePolicyVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-100,运营后台,PUT,/api/aiconfig/runtime-publish/gate/policies/{type},,eval-release-gate-controller,savePolicy,path:type*,application/json:EvalGatePolicyRequest,200:ResultEvalGatePolicyVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-101,运营后台,GET,/api/aiconfig/runtime-publish/gate/tasks/{taskId},,eval-release-gate-controller,task,path:taskId*,,200:ResultRuntimePublishGateVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-102,运营后台,POST,/api/aiconfig/runtime-publish/gate/tasks/{taskId}/override,,eval-release-gate-controller,override,path:taskId*,application/json:EvalGateOverrideRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-103,运营后台,POST,/api/aiconfig/runtime-publish/gate/tasks/{taskId}/retry,,eval-release-gate-controller,retry_1,path:taskId*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-104,运营后台,POST,/api/aiconfig/scheduled-task,,scheduled-task-controller,create_15,,application/json:ScheduledTaskSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-105,运营后台,GET,/api/aiconfig/scheduled-task/page,,scheduled-task-controller,page_19,query:query*,,200:ResultIPageScheduledTaskVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-106,运营后台,DELETE,/api/aiconfig/scheduled-task/{id},,scheduled-task-controller,delete_15,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-107,运营后台,GET,/api/aiconfig/scheduled-task/{id},,scheduled-task-controller,get_9,path:id*,,200:ResultScheduledTaskVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-108,运营后台,PUT,/api/aiconfig/scheduled-task/{id},,scheduled-task-controller,update_15,path:id*,application/json:ScheduledTaskSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-109,运营后台,PUT,/api/aiconfig/scheduled-task/{id}/disable,,scheduled-task-controller,disable,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-110,运营后台,PUT,/api/aiconfig/scheduled-task/{id}/enable,,scheduled-task-controller,enable,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-111,运营后台,GET,/api/aiconfig/scheduled-task/{id}/runs,,scheduled-task-controller,runs,path:id*; query:query*,,200:ResultIPageScheduledTaskRunVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-112,运营后台,POST,/api/aiconfig/scheduled-task/{id}/trigger,,scheduled-task-controller,trigger,path:id*,,200:ResultScheduledTaskRunVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-113,运营后台,GET,/api/aiconfig/skill,,skill-controller,page_18,query:query*,,200:ResultPageResultSkillVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-114,运营后台,POST,/api/aiconfig/skill,,skill-controller,create_14,,application/json:SkillSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-115,运营后台,POST,/api/aiconfig/skill/parse-upload,,skill-controller,parseUpload,,application/json:object,200:ResultSkillUploadParseResult,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-116,运营后台,DELETE,/api/aiconfig/skill/{id},,skill-controller,delete_14,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-117,运营后台,GET,/api/aiconfig/skill/{id},,skill-controller,get_8,path:id*,,200:ResultSkillVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-118,运营后台,PUT,/api/aiconfig/skill/{id},,skill-controller,update_14,path:id*,application/json:SkillSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-119,运营后台,GET,/api/aiconfig/skill/{id}/download,,skill-controller,download_2,path:id*,,200:string,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-120,运营后台,GET,/api/aiconfig/skill/{id}/versions,,skill-controller,versions_2,path:id*,,200:ResultListSkillVersionVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-121,运营后台,GET,/api/auth/captcha,,auth-controller,captcha,,,200:ResultCaptchaChallenge,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-122,运营后台,POST,/api/auth/change-password,,auth-controller,changePassword,,application/json:ChangePasswordRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-123,运营后台,POST,/api/auth/email-code,,auth-controller,sendEmailCode,,application/json:EmailCodeRequest,200:ResultInteger,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-124,运营后台,POST,/api/auth/login,,auth-controller,login,,application/json:LoginRequest,200:ResultLoginResponse,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-125,运营后台,POST,/api/auth/login-captcha/challenge,,auth-controller,loginCaptchaChallenge,,,200:ResultLoginCaptchaChallengeResponse,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-126,运营后台,POST,/api/auth/login-captcha/verify,,auth-controller,verifyLoginCaptcha,,application/json:LoginCaptchaVerifyRequest,200:ResultLoginCaptchaProofResponse,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-127,运营后台,POST,/api/auth/logout,,auth-controller,logout,,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-128,运营后台,GET,/api/auth/me,,auth-controller,me,,,200:ResultLong,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-129,运营后台,POST,/api/auth/password-reset,,auth-controller,resetPassword,,application/json:PasswordResetRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-130,运营后台,POST,/api/auth/password-reset/email-code,,auth-controller,sendPasswordResetEmailCode,,application/json:PasswordResetEmailCodeRequest,200:ResultInteger,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-131,运营后台,GET,/api/auth/permissions,,auth-controller,permissions,,,200:ResultListString,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-132,运营后台,POST,/api/auth/register,,auth-controller,register,,application/json:RegisterRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-133,运营后台,GET,/api/auth/register-options,,auth-controller,registerOptions,,,200:ResultRegisterOptionsVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-134,运营后台,POST,/api/auth/sso-login,,auth-controller,ssoLogin,,application/json:SsoLoginRequest,200:ResultLoginResponse,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-135,运营后台,GET,/api/badcase/page,,badcase-controller,page_17,query:status; query:source; query:pageNum; query:pageSize,,200:ResultPageResultBadcase,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-136,运营后台,GET,/api/badcase/{id},,badcase-controller,detail_7,path:id*,,200:ResultBadcase,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-137,运营后台,POST,/api/badcase/{id}/adopt-eval-case,,badcase-controller,adoptEvalCase,path:id*,application/json:AdoptEvalCaseRequest,200:ResultBadcase,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-138,运营后台,POST,/api/badcase/{id}/adopt-knowledge,,badcase-controller,adoptKnowledge,path:id*,application/json:AdoptKnowledgeRequest,200:ResultBadcase,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-139,运营后台,POST,/api/badcase/{id}/ignore,,badcase-controller,ignore,path:id*; query:reason,,200:ResultBadcase,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-140,运营后台,POST,/api/billing/aggregate,,billing-controller,aggregate,query:date,,200:ResultInteger,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-141,运营后台,GET,/api/billing/alerts,,billing-controller,listAlerts,query:tenantId; query:status; query:limit,,200:ResultListCostAlertVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-142,运营后台,POST,/api/billing/alerts/{id}/ack,,billing-controller,acknowledgeAlert,path:id*; query:tenantId,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-143,运营后台,GET,/api/billing/bill,,billing-controller,tenantBill,query:tenantId; query:from*; query:to*,,200:ResultListUsageAggregate,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-144,运营后台,GET,/api/billing/export,,billing-controller,export_1,query:tenantId; query:from*; query:to*,,200:string,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-145,运营后台,GET,/api/billing/forecast,,billing-controller,forecast,query:tenantId; query:period; query:asOf,,200:ResultCostForecastVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-146,运营后台,GET,/api/billing/overview,,billing-controller,platformOverview,query:from*; query:to*,,200:ResultListUsageAggregate,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-147,运营后台,GET,/api/billing/price,,billing-controller,listPrice,,,200:ResultListAiModelPrice,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-148,运营后台,POST,/api/billing/price,,billing-controller,createPrice,,application/json:AiModelPrice,200:ResultLong,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-149,运营后台,DELETE,/api/billing/price/{id},,billing-controller,deletePrice,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-150,运营后台,DELETE,/api/billing/quota,,billing-controller,deleteQuota,query:tenantId*; query:period*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-151,运营后台,GET,/api/billing/quota,,billing-controller,listQuota,query:tenantId*,,200:ResultListTenantQuotaVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-152,运营后台,POST,/api/billing/quota,,billing-controller,saveQuota,,application/json:TenantQuotaSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-153,运营后台,GET,/api/billing/reconciliation,,billing-controller,reconciliation,query:tenantId; query:from*; query:to*,,200:ResultListUsageReconciliationVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-154,运营后台,GET,/api/business-outcomes/sessions,,business-outcome-controller,sessions_1,query:fromMs*; query:toMs*; query:agentCode; query:page; query:size,,200:ResultBusinessOutcomeSessionPageVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-155,运营后台,GET,/api/business-outcomes/summary,,business-outcome-controller,summary_2,query:fromMs*; query:toMs*; query:agentCode,,200:ResultBusinessOutcomeSummaryVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-156,运营后台,POST,/api/channel-robots,,channel-robot-controller,create_13,,application/json:ChannelRobotSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-157,运营后台,GET,/api/channel-robots/page,,channel-robot-controller,page_16,query:current; query:size; query:channelType; query:keyword,,200:ResultIPageChannelRobotVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-158,运营后台,DELETE,/api/channel-robots/{id},,channel-robot-controller,delete_13,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-159,运营后台,PUT,/api/channel-robots/{id},,channel-robot-controller,update_13,path:id*,application/json:ChannelRobotSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-160,运营后台,GET,/api/config-version/list,,config-version-controller,listByTarget,query:configType*; query:targetCode*,,200:ResultListConfigVersionVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-161,运营后台,GET,/api/config-version/page,,config-version-controller,page_15,query:query*,,200:ResultPageResultConfigVersionVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-162,运营后台,GET,/api/config-version/{id},,config-version-controller,detail_6,path:id*,,200:ResultConfigVersionVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-163,运营后台,POST,/api/config-version/{id}/gray,,config-version-controller,grayRelease,path:id*,application/json:GrayReleaseRequest,200:ResultGovernedChangeVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-164,运营后台,POST,/api/config-version/{id}/rollback,,config-version-controller,rollback_1,path:id*; query:remark,,200:ResultGovernedChangeVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-165,运营后台,GET,/api/contentguard/hit-log/page,,sensitive-word-hit-log-controller,page_14,query:query*,,200:ResultPageResultSensitiveWordHitLogVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-166,运营后台,GET,/api/contentguard/hit-log/stats,,sensitive-word-hit-log-controller,stats_1,query:query*,,200:ResultSensitiveWordHitStatsVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-167,运营后台,POST,/api/contentguard/rate-limit-rule,,rate-limit-rule-controller,create_12,,application/json:RateLimitRuleSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-168,运营后台,GET,/api/contentguard/rate-limit-rule/algorithms,,rate-limit-rule-controller,algorithms,,,200:ResultListString,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-169,运营后台,GET,/api/contentguard/rate-limit-rule/dimensions,,rate-limit-rule-controller,dimensions,,,200:ResultListString,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-170,运营后台,GET,/api/contentguard/rate-limit-rule/page,,rate-limit-rule-controller,page_13,query:query*,,200:ResultPageResultRateLimitRuleVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-171,运营后台,DELETE,/api/contentguard/rate-limit-rule/{id},,rate-limit-rule-controller,delete_12,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-172,运营后台,GET,/api/contentguard/rate-limit-rule/{id},,rate-limit-rule-controller,get_7,path:id*,,200:ResultRateLimitRuleVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-173,运营后台,PUT,/api/contentguard/rate-limit-rule/{id},,rate-limit-rule-controller,update_12,path:id*,application/json:RateLimitRuleSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-174,运营后台,PUT,/api/contentguard/rate-limit-rule/{id}/enabled,,rate-limit-rule-controller,toggle_1,path:id*; query:enabled*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-175,运营后台,POST,/api/contentguard/sensitive-word,,sensitive-word-controller,create_11,,application/json:SensitiveWordSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-176,运营后台,GET,/api/contentguard/sensitive-word/actions,,sensitive-word-controller,actions,,,200:ResultListString,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-177,运营后台,GET,/api/contentguard/sensitive-word/categories,,sensitive-word-controller,categories,,,200:ResultListString,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-178,运营后台,GET,/api/contentguard/sensitive-word/export,,sensitive-word-controller,exportWords,,,200:ResultListString,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-179,运营后台,POST,/api/contentguard/sensitive-word/import,,sensitive-word-controller,importWords,,application/json:数组<string>,200:ResultInteger,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-180,运营后台,GET,/api/contentguard/sensitive-word/page,,sensitive-word-controller,page_12,query:query*,,200:ResultPageResultSensitiveWordVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-181,运营后台,DELETE,/api/contentguard/sensitive-word/{id},,sensitive-word-controller,delete_11,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-182,运营后台,GET,/api/contentguard/sensitive-word/{id},,sensitive-word-controller,get_6,path:id*,,200:ResultSensitiveWordVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-183,运营后台,PUT,/api/contentguard/sensitive-word/{id},,sensitive-word-controller,update_11,path:id*,application/json:SensitiveWordSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-184,运营后台,PUT,/api/contentguard/sensitive-word/{id}/enabled,,sensitive-word-controller,toggle,path:id*; query:enabled*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-185,运营后台,POST,/api/devtools/cert/keystore,,dev-tool-cert-controller,keystore,query:password,application/json:object,200:ResultDevToolKeystoreParseResponse,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-186,运营后台,POST,/api/devtools/cert/keystore/private-key,,dev-tool-cert-controller,exportPrivateKey,query:password; query:alias*; query:keyPassword,application/json:object,200:ResultDevToolPrivateKeyExportResponse,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-187,运营后台,POST,/api/devtools/cert/match,,dev-tool-cert-controller,match,,application/json:DevToolCertMatchRequest,200:ResultDevToolCertMatchResponse,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-188,运营后台,POST,/api/devtools/cert/parse,,dev-tool-cert-controller,parse,,application/json:DevToolCertParseRequest,200:ResultDevToolCertParseResponse,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-189,运营后台,POST,/api/devtools/cron/explain,,dev-tool-calc-controller,explainCron,,application/json:DevToolCronExplainRequest,200:ResultDevToolCronExplainResponse,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-190,运营后台,POST,/api/devtools/diff/text,,dev-tool-calc-controller,diffText,,application/json:DevToolTextDiffRequest,200:ResultDevToolTextDiffResponse,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-191,运营后台,POST,/api/devtools/format/convert,,dev-tool-calc-controller,convertFormat,,application/json:DevToolFormatConvertRequest,200:ResultDevToolFormatConvertResponse,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-192,运营后台,POST,/api/devtools/http/send,,dev-tool-http-controller,send,,application/json:DevToolHttpSendRequest,200:ResultDevToolHttpSendResponse,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-193,运营后台,POST,/api/devtools/jwt/decode,,dev-tool-calc-controller,decodeJwt,,application/json:DevToolJwtDecodeRequest,200:ResultDevToolJwtDecodeResponse,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-194,运营后台,GET,/api/dict/items,,dict-controller,listItems,query:dictType*,,200:ResultListDictItemVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-195,运营后台,POST,/api/dict/items,,dict-controller,createItem,query:dictType*,application/json:DictItemSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-196,运营后台,DELETE,/api/dict/items/{id},,dict-controller,deleteItem,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-197,运营后台,PUT,/api/dict/items/{id},,dict-controller,updateItem,path:id*,application/json:DictItemSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-198,运营后台,GET,/api/dict/options/{dictType},,dict-controller,options_1,path:dictType*,,200:ResultListDictOptionVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-199,运营后台,GET,/api/dict/types,,dict-controller,listTypes,,,200:ResultListDictTypeVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-200,运营后台,POST,/api/dict/types,,dict-controller,createType,,application/json:DictTypeSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-201,运营后台,DELETE,/api/dict/types/{id},,dict-controller,deleteType,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-202,运营后台,PUT,/api/dict/types/{id},,dict-controller,updateType,path:id*,application/json:DictTypeSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-203,运营后台,GET,/api/eval/datasets/versions/diff,,eval-dataset-controller,diff,query:fromReleaseId*; query:toReleaseId*,,200:ResultEvalDatasetDiffVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-204,运营后台,POST,/api/eval/datasets/versions/{releaseId}/review,,eval-dataset-controller,review_3,path:releaseId*,application/json:EvalDatasetReviewRequest,200:ResultEvalDatasetRelease,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-205,运营后台,GET,/api/eval/datasets/{type}/cases,,eval-dataset-controller,cases,path:type*,,200:ResultListPersistedEvalCase,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-206,运营后台,POST,/api/eval/datasets/{type}/cases,,eval-dataset-controller,createCase,path:type*,application/json:EvalCaseSaveRequest,200:ResultPersistedEvalCase,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-207,运营后台,DELETE,/api/eval/datasets/{type}/cases/{caseId},,eval-dataset-controller,deleteCase,path:type*; path:caseId*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-208,运营后台,PUT,/api/eval/datasets/{type}/cases/{caseId},,eval-dataset-controller,updateCase,path:type*; path:caseId*,application/json:EvalCaseSaveRequest,200:ResultPersistedEvalCase,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-209,运营后台,GET,/api/eval/datasets/{type}/export,,eval-dataset-controller,exportCases,path:type*,,200:ResultListPersistedEvalCase,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-210,运营后台,POST,/api/eval/datasets/{type}/import,,eval-dataset-controller,importCases,path:type*,application/json:EvalDatasetImportRequest,200:ResultListPersistedEvalCase,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-211,运营后台,GET,/api/eval/datasets/{type}/versions,,eval-dataset-controller,versions_1,path:type*,,200:ResultListEvalDatasetRelease,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-212,运营后台,POST,/api/eval/datasets/{type}/versions,,eval-dataset-controller,createVersion,path:type*,application/json:EvalDatasetVersionCreateRequest,200:ResultEvalDatasetRelease,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-213,运营后台,POST,/api/eval/run,,eval-controller,run,query:type*; query:remark,,200:ResultEvalComparison,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-214,运营后台,GET,/api/eval/runs,,eval-controller,recent,query:type*; query:limit,,200:ResultListEvalRun,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-215,运营后台,GET,/api/eval/runs/{runId},,eval-controller,detail_5,path:runId*,,200:ResultEvalRun,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-216,运营后台,GET,/api/eval/runs/{runId}/comparison,,eval-controller,comparison,path:runId*,,200:ResultEvalComparison,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-217,运营后台,GET,/api/governance/changes,,governed-change-controller,list_11,query:status,,200:ResultListGovernedChangeVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-218,运营后台,POST,/api/governance/changes/{id}/approve,,governed-change-controller,approve_1,path:id*,application/json:GovernanceDecisionRequest,200:ResultGovernedChangeVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-219,运营后台,GET,/api/governance/changes/{id}/audit,,governed-change-controller,audit,path:id*,,200:ResultListGovernanceAuditEventVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-220,运营后台,POST,/api/governance/changes/{id}/reject,,governed-change-controller,reject,path:id*,application/json:GovernanceDecisionRequest,200:ResultGovernedChangeVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-221,运营后台,GET,/api/improvement-cases/source/{sourceType}/{sourceKey},,improvement-case-controller,bySource_1,path:sourceType*; path:sourceKey*,,200:ResultImprovementCaseVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-222,运营后台,POST,/api/improvement-cases/source/{sourceType}/{sourceKey}/triage,,improvement-case-controller,triage,path:sourceType*; path:sourceKey*,application/json:ImprovementTriageRequest,200:ResultImprovementCaseVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-223,运营后台,GET,/api/improvement-cases/{id},,improvement-case-controller,detail_4,path:id*,,200:ResultImprovementCaseVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-224,运营后台,POST,/api/improvement-cases/{id}/artifact,,improvement-case-controller,bindArtifact,path:id*,application/json:ImprovementBindArtifactRequest,200:ResultImprovementCaseVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-225,运营后台,POST,/api/improvement-cases/{id}/eval-case,,improvement-case-controller,createEvalCase,path:id*,application/json:ImprovementEvalCaseRequest,200:ResultImprovementCaseVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-226,运营后台,GET,/api/improvement-cases/{id}/knowledge-candidate,,improvement-case-controller,knowledgeCandidateReview,path:id*,,200:ResultKnowledgeCandidateReviewVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-227,运营后台,POST,/api/improvement-cases/{id}/knowledge-candidate,,improvement-case-controller,bindKnowledgeCandidate,path:id*,application/json:KnowledgeCandidateBindRequest,200:ResultImprovementCaseVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-228,运营后台,POST,/api/improvement-cases/{id}/knowledge-candidate/publish,,improvement-case-controller,publishKnowledgeCandidate,path:id*,application/json:KnowledgeCandidatePublishRequest,200:ResultImprovementCaseVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-229,运营后台,POST,/api/improvement-cases/{id}/knowledge-candidate/reevaluate,,improvement-case-controller,reevaluateKnowledgeCandidate,path:id*,application/json:ImprovementReevaluateRequest,200:ResultImprovementCaseVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-230,运营后台,POST,/api/improvement-cases/{id}/publish,,improvement-case-controller,publish_1,path:id*,,200:ResultImprovementCaseVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-231,运营后台,POST,/api/improvement-cases/{id}/reevaluate,,improvement-case-controller,reevaluate,path:id*,application/json:ImprovementReevaluateRequest,200:ResultImprovementCaseVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-232,运营后台,POST,/api/improvement-cases/{id}/refresh,,improvement-case-controller,refresh,path:id*,,200:ResultImprovementCaseVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-233,运营后台,POST,/api/knowledge/ask,,knowledge-controller,ask,,application/json:KnowledgeAskRequest,200:ResultKnowledgeAskResponse,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-234,运营后台,POST,/api/knowledge/index/build,,knowledge-controller,buildIndex,,application/json:KnowledgeIndexRequest,200:ResultLong,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-235,运营后台,GET,/api/knowledge/index/list,,knowledge-controller,listIndexes,,,200:ResultListAiCodeKnowledgeIndex,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-236,运营后台,DELETE,/api/knowledge/index/{indexId},,knowledge-controller,deleteIndex,path:indexId*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-237,运营后台,GET,/api/knowledge/index/{indexId},,knowledge-controller,getIndex,path:indexId*,,200:ResultAiCodeKnowledgeIndex,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-238,运营后台,GET,/api/knowledge/search,,knowledge-controller,search,query:indexId*; query:query*; query:topK,,200:ResultListKnowledgeSearchHit,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-239,运营后台,GET,/api/login-images/**,,login-image-public-controller,image,,,200:string,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-240,运营后台,GET,/api/login-images/list,,login-image-public-controller,list_10,,,200:ResultListString,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-241,运营后台,GET,/api/menu-icons/**,,menu-icon-controller,icon,,,200:string,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-242,运营后台,GET,/api/menu/routes,,menu-controller,routes,,,200:ResultListMenuNode,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-243,运营后台,GET,/api/menu/version,,menu-controller,version,,,200:ResultLong,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-244,运营后台,GET,/api/message/page,,site-message-controller,page_11,query:page; query:size; query:readFlag,,200:ResultPageResultSiteMessageVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-245,运营后台,POST,/api/message/read-all,,site-message-controller,readAll,,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-246,运营后台,GET,/api/message/unread-count,,site-message-controller,unreadCount,,,200:ResultLong,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-247,运营后台,POST,/api/message/{id}/read,,site-message-controller,read,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-248,运营后台,POST,/api/open/agents/{agentCode}/chat,,open-agent-chat-controller,chat,path:agentCode*,application/json:OpenChatRequest,200:数组<ServerSentEventString>,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-249,运营后台,POST,/api/open/agents/{agentCode}/chat/image,,open-agent-chat-controller,chatWithImage,path:agentCode*,multipart/form-data:object,200:数组<ServerSentEventString>,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-250,运营后台,GET,/api/open/channel/robots,,open-channel-controller,robots,query:channelType,,200:ResultListOpenChannelRobotVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-251,运营后台,POST,/api/open/channel/sessions/reset,,open-channel-controller,resetSession,,application/json:ChannelSessionRequest,200:ResultMapStringString,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-252,运营后台,POST,/api/open/channel/sessions/resolve,,open-channel-controller,resolveSession,,application/json:ChannelSessionRequest,200:ResultMapStringString,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-253,运营后台,POST,/api/open/runtime-config/acks,,runtime-config-ack-controller,acknowledge_1,,application/json:RuntimeConfigAck,200:ResultMapStringString,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-254,运营后台,GET,/api/ops/csat/list,,csat-board-controller,list_9,query:scopeId; query:windowStartMs; query:windowEndMs,,200:ResultListCsatSurvey,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-255,运营后台,GET,/api/ops/csat/summary,,csat-board-controller,summary_1,query:scopeId; query:windowStartMs; query:windowEndMs,,200:ResultCsatSummary,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-256,运营后台,GET,/api/ops/dead-letter/list,,dead-letter-controller,list_8,query:status*; query:limit,,200:ResultListDeadLetter,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-257,运营后台,GET,/api/ops/dead-letter/stats,,dead-letter-controller,stats,,,200:ResultMapStringLong,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-258,运营后台,POST,/api/ops/dead-letter/{id}/reopen,,dead-letter-controller,reopen,path:id*,,200:ResultDeadLetter,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-259,运营后台,GET,/api/ops/knowledge-gap/candidates/source/{questionHash},,knowledge-candidate-controller,bySource,path:questionHash*,,200:ResultKnowledgeCandidate,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-260,运营后台,PUT,/api/ops/knowledge-gap/candidates/{id},,knowledge-candidate-controller,save,path:id*,application/json:KnowledgeCandidateSaveRequest,200:ResultKnowledgeCandidate,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-261,运营后台,POST,/api/ops/knowledge-gap/fill,,knowledge-gap-controller,fill,,application/json:FillKnowledgeGapRequest,200:ResultLong,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-262,运营后台,GET,/api/ops/knowledge-gap/reviews/{questionHash},,knowledge-gap-review-controller,detail_3,path:questionHash*; query:beforeRevision,,200:ResultKnowledgeGapReviewDetail,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-263,运营后台,POST,/api/ops/knowledge-gap/reviews/{questionHash},,knowledge-gap-review-controller,review_2,path:questionHash*,application/json:KnowledgeGapReviewRequest,200:ResultKnowledgeGap,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-264,运营后台,GET,/api/ops/knowledge-gap/top,,knowledge-gap-controller,top,query:scopeId; query:limit; query:view,,200:ResultListKnowledgeGap,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-265,运营后台,GET,/api/ops/prompt-version/list,,prompt-version-controller,list_7,query:limit,,200:ResultListPromptVersion,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-266,运营后台,GET,/api/ops/prompt-version/{fingerprint},,prompt-version-controller,detail_2,path:fingerprint*,,200:ResultPromptVersion,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-267,运营后台,GET,/api/ops/semantic-cache/list,,semantic-cache-controller,list_6,query:scopeId; query:limit,,200:ResultListSemanticCacheEntry,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-268,运营后台,DELETE,/api/ops/semantic-cache/scope/{scopeId},,semantic-cache-controller,clear,path:scopeId*,,200:ResultInteger,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-269,运营后台,GET,/api/ops/semantic-cache/scopes,,semantic-cache-controller,scopes,query:limit,,200:ResultListSemanticCacheScope,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-270,运营后台,DELETE,/api/ops/semantic-cache/{id},,semantic-cache-controller,evict,path:id*,,200:ResultBoolean,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-271,运营后台,POST,/api/sftp/action,,sftp-file-controller,change,,application/json:Change,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-272,运营后台,GET,/api/sftp/allowlist,,sftp-connection-controller,allowlist,,,200:ResultSettings,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-273,运营后台,PUT,/api/sftp/allowlist,,sftp-connection-controller,saveAllowlist,,application/json:Update,200:ResultSettings,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-274,运营后台,POST,/api/sftp/bookmarks,,sftp-connection-controller,bookmark,,application/json:Bookmark,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-275,运营后台,DELETE,/api/sftp/bookmarks/{id},,sftp-connection-controller,unbookmark,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-276,运营后台,GET,/api/sftp/connections,,sftp-connection-controller,list_5,,,200:ResultListSftpConnectionView,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-277,运营后台,POST,/api/sftp/connections,,sftp-connection-controller,create_10,,application/json:SftpConnectionDraft,200:ResultSftpConnectionView,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-278,运营后台,POST,/api/sftp/connections/fingerprint,,sftp-connection-controller,fingerprint,,application/json:Target,200:ResultString,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-279,运营后台,POST,/api/sftp/connections/test,,sftp-connection-controller,test_1,,application/json:SftpConnectionDraft,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-280,运营后台,DELETE,/api/sftp/connections/{id},,sftp-connection-controller,delete_10,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-281,运营后台,PUT,/api/sftp/connections/{id},,sftp-connection-controller,update_10,path:id*,application/json:SftpConnectionDraft,200:ResultSftpConnectionView,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-282,运营后台,PUT,/api/sftp/connections/{id}/grants,,sftp-connection-controller,share,path:id*,application/json:数组<SftpGrant>,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-283,运营后台,GET,/api/sftp/connections/{id}/logs,,sftp-connection-controller,logs,path:id*,,200:ResultListLog,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-284,运营后台,GET,/api/sftp/download,,sftp-file-controller,download_1,query:connectionId*; query:path*; query:versionId; query:offset; query:length; query:expectedSize; query:expectedModifiedAt,,,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-285,运营后台,GET,/api/sftp/list,,sftp-file-controller,list_4,query:connectionId*; query:path*; query:name; query:extension; query:minSize; query:maxSize; query:dateMode; query:from; query:to; query:sort; query:descending; query:hidden; query:page; query:pageSize; query:refresh,,200:ResultSftpPage,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-286,运营后台,GET,/api/sftp/locations,,sftp-connection-controller,locations,,,200:ResultLocations,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-287,运营后台,GET,/api/sftp/media,,sftp-file-controller,media,query:connectionId*; query:path*; query:versionId,,,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-288,运营后台,GET,/api/sftp/preview,,sftp-file-controller,preview_1,query:connectionId*; query:path*; query:versionId; query:offset; query:charset; query:sheet; query:row; query:seek,,200:ResultFilePreview,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-289,运营后台,POST,/api/sftp/restore,,sftp-file-controller,restore,,application/json:Restore,200:ResultFilePreview,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-290,运营后台,POST,/api/sftp/save,,sftp-file-controller,save_2,,application/json:Save,200:ResultFilePreview,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-291,运营后台,GET,/api/sftp/subjects,,sftp-connection-controller,subjects,,,200:ResultSubjects,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-292,运营后台,POST,/api/sftp/transfer,,sftp-file-controller,transfer_1,,application/json:Transfer,200:ResultString,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-293,运营后台,POST,/api/sftp/upload,,sftp-file-controller,upload_1,query:connectionId*; query:path*; query:uploadId*; query:offset*; query:total*; query:conflict*,application/json:object,200:ResultProgress,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-294,运营后台,POST,/api/sftp/upload/cancel,,sftp-file-controller,cancel_1,,application/json:Upload,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-295,运营后台,GET,/api/sftp/upload/status,,sftp-file-controller,status,query:connectionId*; query:path*; query:uploadId*,,200:ResultLong,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-296,运营后台,GET,/api/sftp/versions,,sftp-file-controller,versions,query:connectionId*; query:path*,,200:ResultListVersion,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-297,运营后台,GET,/api/slo/alerts,,slo-controller,alerts,query:status; query:limit,,200:ResultListSloAlertVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-298,运营后台,GET,/api/slo/alerts/summary,,slo-controller,alertSummary,,,200:ResultSloAlertSummaryVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-299,运营后台,POST,/api/slo/alerts/{id}/ack,,slo-controller,acknowledge,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-300,运营后台,GET,/api/slo/alerts/{id}/events,,slo-controller,alertEvents,path:id*,,200:ResultListSloAlertEventVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-301,运营后台,GET,/api/slo/policies,,slo-controller,list_3,,,200:ResultListSloPolicyVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-302,运营后台,POST,/api/slo/policies,,slo-controller,upsert,,application/json:SloPolicySaveRequest,200:ResultLong,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-303,运营后台,POST,/api/slo/policies/{id}/evaluate,,slo-controller,evaluate,path:id*,,200:ResultSloEvaluationVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-304,运营后台,GET,/api/sql/datasource,,sql-datasource-controller,page_10,query:query*,,200:ResultPageResultSqlDatasourceVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-305,运营后台,POST,/api/sql/datasource,,sql-datasource-controller,create_9,,application/json:SqlDatasourceSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-306,运营后台,GET,/api/sql/datasource/all,,sql-datasource-controller,all,,,200:ResultListSqlDatasourceVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-307,运营后台,DELETE,/api/sql/datasource/{id},,sql-datasource-controller,delete_9,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-308,运营后台,GET,/api/sql/datasource/{id},,sql-datasource-controller,get_5,path:id*,,200:ResultSqlDatasourceVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-309,运营后台,PUT,/api/sql/datasource/{id},,sql-datasource-controller,update_9,path:id*,application/json:SqlDatasourceSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-310,运营后台,POST,/api/sql/datasource/{id}/test,,sql-datasource-controller,test,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-311,运营后台,GET,/api/sql/define,,sql-define-controller,page_9,query:query*,,200:ResultPageResultSqlDefineVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-312,运营后台,POST,/api/sql/define,,sql-define-controller,create_8,,application/json:SqlDefineSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-313,运营后台,DELETE,/api/sql/define/{id},,sql-define-controller,delete_8,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-314,运营后台,GET,/api/sql/define/{id},,sql-define-controller,get_4,path:id*,,200:ResultSqlDefineVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-315,运营后台,PUT,/api/sql/define/{id},,sql-define-controller,update_8,path:id*,application/json:SqlDefineSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-316,运营后台,POST,/api/sql/define/{id}/copy,,sql-define-controller,copy,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-317,运营后台,GET,/api/sql/define/{id}/params,,sql-define-controller,listParams,path:id*,,200:ResultListSqlDefineParamVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-318,运营后台,POST,/api/sql/define/{id}/params,,sql-define-controller,createParam,path:id*,application/json:SqlDefineParamSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-319,运营后台,DELETE,/api/sql/define/{id}/params/{paramId},,sql-define-controller,deleteParam,path:id*; path:paramId*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-320,运营后台,PUT,/api/sql/define/{id}/params/{paramId},,sql-define-controller,updateParam,path:id*; path:paramId*,application/json:SqlDefineParamSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-321,运营后台,GET,/api/sql/define/{id}/transforms,,sql-define-controller,listTransforms,path:id*,,200:ResultListSqlFieldTransformVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-322,运营后台,POST,/api/sql/define/{id}/transforms,,sql-define-controller,createTransform,path:id*,application/json:SqlFieldTransformSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-323,运营后台,DELETE,/api/sql/define/{id}/transforms/{transformId},,sql-define-controller,deleteTransform,path:id*; path:transformId*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-324,运营后台,PUT,/api/sql/define/{id}/transforms/{transformId},,sql-define-controller,updateTransform,path:id*; path:transformId*,application/json:SqlFieldTransformSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-325,运营后台,POST,/api/sql/query/adhoc,,sql-query-controller,adhoc,,application/json:SqlAdhocQueryRequest,200:ResultSqlQueryResultVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-326,运营后台,GET,/api/sql/query/adhoc/databases,,sql-query-controller,databases,query:datasourceId*,,200:ResultListString,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-327,运营后台,POST,/api/sql/query/adhoc/export,,sql-query-controller,adhocExport,,application/json:SqlAdhocQueryRequest,200:string,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-328,运营后台,GET,/api/sql/query/adhoc/tables,,sql-query-controller,tables,query:datasourceId*; query:database*,,200:ResultListString,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-329,运营后台,POST,/api/sql/query/execute,,sql-query-controller,execute_1,,application/json:SqlQueryRequest,200:ResultSqlQueryResultVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-330,运营后台,POST,/api/sql/query/export,,sql-query-controller,export,,application/json:SqlQueryRequest,200:string,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-331,运营后台,GET,/api/sql/query/meta,,sql-query-controller,meta,query:defineKey*,,200:ResultSqlQueryMetaVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-332,运营后台,GET,/api/subject-quota/admin-users,,subject-quota-controller,pageAdminUsers,query:query*,,200:ResultPageResultAdminQuotaUserVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-333,运营后台,POST,/api/subject-quota/admin-users/level,,subject-quota-controller,assignAdminUserLevel,,application/json:AdminUserLevelSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-334,运营后台,GET,/api/subject-quota/hits,,subject-quota-controller,listHits,query:hours; query:limit,,200:ResultListSubjectQuotaHitVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-335,运营后台,GET,/api/subject-quota/hits/rank,,subject-quota-controller,rankHits,query:hours; query:limit,,200:ResultListSubjectQuotaHitRank,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-336,运营后台,DELETE,/api/subject-quota/levels,,subject-quota-controller,deleteLevel,query:levelCode*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-337,运营后台,GET,/api/subject-quota/levels,,subject-quota-controller,listLevels,,,200:ResultListSubjectQuotaLevelVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-338,运营后台,POST,/api/subject-quota/levels,,subject-quota-controller,saveLevel,,application/json:SubjectQuotaLevelSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-339,运营后台,GET,/api/subject-quota/users,,subject-quota-controller,pageUsers,query:query*,,200:ResultPageResultSubjectQuotaUserVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-340,运营后台,POST,/api/subject-quota/users/level,,subject-quota-controller,assignUserLevel,,application/json:UserLevelSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-341,运营后台,GET,/api/system-tool,,system-tool-controller,page_8,query:query*,,200:ResultPageResultSystemToolVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-342,运营后台,GET,/api/system-tool/{id},,system-tool-controller,get_3,path:id*,,200:ResultSystemToolVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-343,运营后台,PUT,/api/system-tool/{id},,system-tool-controller,update_7,path:id*,application/json:SystemToolSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-344,运营后台,GET,/api/system/log,,operation-log-controller,page_7,query:query*,,200:ResultPageResultSysOperationLog,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-345,运营后台,GET,/api/system/login-image,,login-image-admin-controller,list_2,,,200:ResultListLoginCarouselImageVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-346,运营后台,POST,/api/system/login-image,,login-image-admin-controller,upload,,application/json:object,200:ResultLoginCarouselImageVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-347,运营后台,PUT,/api/system/login-image/reorder,,login-image-admin-controller,reorder_1,,application/json:LoginImageReorderRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-348,运营后台,DELETE,/api/system/login-image/{id},,login-image-admin-controller,delete_7,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-349,运营后台,PUT,/api/system/login-image/{id}/enabled,,login-image-admin-controller,updateEnabled,path:id*,application/json:LoginImageEnabledRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-350,运营后台,POST,/api/system/menu,,menu-admin-controller,create_7,,application/json:PermissionSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-351,运营后台,GET,/api/system/menu/change-log,,menu-admin-controller,changeLog,query:menuId; query:query*,,200:ResultPageResultMenuChangeLogVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-352,运营后台,POST,/api/system/menu/icon,,menu-admin-controller,uploadIcon,,application/json:object,200:ResultString,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-353,运营后台,POST,/api/system/menu/publish,,menu-admin-controller,publish,,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-354,运营后台,PUT,/api/system/menu/reorder,,menu-admin-controller,reorder,,application/json:MenuReorderRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-355,运营后台,GET,/api/system/menu/tree,,menu-admin-controller,tree_1,,,200:ResultListPermissionVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-356,运营后台,DELETE,/api/system/menu/{id},,menu-admin-controller,delete_6,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-357,运营后台,PUT,/api/system/menu/{id},,menu-admin-controller,update_6,path:id*,application/json:PermissionSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-358,运营后台,POST,/api/system/permission,,permission-controller,create_6,,application/json:PermissionSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-359,运营后台,GET,/api/system/permission/tree,,permission-controller,tree,,,200:ResultListPermissionVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-360,运营后台,DELETE,/api/system/permission/{id},,permission-controller,delete_5,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-361,运营后台,PUT,/api/system/permission/{id},,permission-controller,update_5,path:id*,application/json:PermissionSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-362,运营后台,GET,/api/system/role,,role-controller,page_6,query:query*,,200:ResultPageResultRoleVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-363,运营后台,POST,/api/system/role,,role-controller,create_5,,application/json:RoleSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-364,运营后台,DELETE,/api/system/role/{id},,role-controller,delete_4,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-365,运营后台,GET,/api/system/role/{id},,role-controller,get_2,path:id*,,200:ResultRoleVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-366,运营后台,PUT,/api/system/role/{id},,role-controller,update_4,path:id*,application/json:RoleSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-367,运营后台,GET,/api/system/user,,user-controller,page_5,query:query*,,200:ResultPageResultUserVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-368,运营后台,POST,/api/system/user,,user-controller,create_4,,application/json:UserSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-369,运营后台,GET,/api/system/user/approval-options,,user-controller,approvalOptions,query:tenantId,,200:ResultUserApprovalOptionsVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-370,运营后台,DELETE,/api/system/user/{id},,user-controller,delete_3,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-371,运营后台,GET,/api/system/user/{id},,user-controller,get_1,path:id*,,200:ResultUserVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-372,运营后台,PUT,/api/system/user/{id},,user-controller,update_3,path:id*,application/json:UserSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-373,运营后台,PUT,/api/system/user/{id}/approval,,user-controller,review,path:id*,application/json:UserApprovalRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-374,运营后台,POST,/api/tenant,,tenant-controller,create_3,,application/json:TenantSaveRequest,200:ResultLong,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-375,运营后台,PUT,/api/tenant,,tenant-controller,update_2,,application/json:TenantSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-376,运营后台,GET,/api/tenant/current-view,,tenant-controller,currentView,,,200:ResultTenantViewVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-377,运营后台,GET,/api/tenant/options,,tenant-controller,options,,,200:ResultListTenantVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-378,运营后台,GET,/api/tenant/page,,tenant-controller,page_4,query:query*,,200:ResultPageResultTenantVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-379,运营后台,PUT,/api/tenant/switch-view,,tenant-controller,switchView,query:tenantCode,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-380,运营后台,DELETE,/api/tenant/{id},,tenant-controller,delete_2,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-381,运营后台,GET,/api/tenant/{id},,tenant-controller,get,path:id*,,200:ResultTenantVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-382,运营后台,GET,/api/tenant/{id}/access-delivery,,tenant-controller,accessDelivery,path:id*,,200:ResultTenantAccessDeliveryVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-383,运营后台,GET,/api/tenant/{id}/offboarding,,tenant-offboarding-controller,view,path:id*,,200:ResultTenantOffboardingVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-384,运营后台,POST,/api/tenant/{id}/offboarding/archive,,tenant-offboarding-controller,archive,path:id*,,200:ResultTenantOffboardingVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-385,运营后台,GET,/api/tenant/{id}/offboarding/archive/download,,tenant-offboarding-controller,download,path:id*,,200:string,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-386,运营后台,POST,/api/tenant/{id}/offboarding/delivery,,tenant-offboarding-controller,confirmDelivery,path:id*,application/json:DeliveryConfirmRequest,200:ResultTenantOffboardingVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-387,运营后台,POST,/api/tenant/{id}/offboarding/erase,,tenant-offboarding-controller,applyErase,path:id*,application/json:EraseApplyRequest,200:ResultGovernedChangeVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-388,运营后台,POST,/api/tenant/{id}/offboarding/retry,,tenant-offboarding-controller,retry,path:id*,,200:ResultTenantOffboardingVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-389,运营后台,POST,/api/tenant/{id}/revoke-sessions,,tenant-controller,revokeSessions,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-390,运营后台,PUT,/api/tenant/{id}/status,,tenant-controller,changeStatus,path:id*; query:status*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-391,运营后台,GET,/api/ticket/after-sales/approvals,,after-sales-controller,approvals,query:query*,,200:ResultAfterSalesPageResultRefundApprovalVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-392,运营后台,POST,/api/ticket/after-sales/approvals/{id}/approve,,after-sales-controller,approve,path:id*,application/json:AfterSalesHandleRequest,200:ResultRefundApprovalVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-393,运营后台,POST,/api/ticket/after-sales/approvals/{id}/confirm-execution,,after-sales-controller,confirmExecution,path:id*,,200:ResultRefundApprovalVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-394,运营后台,POST,/api/ticket/after-sales/approvals/{id}/deny,,after-sales-controller,deny,path:id*,application/json:AfterSalesRejectRequest,200:ResultRefundApprovalVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-395,运营后台,POST,/api/ticket/after-sales/approvals/{id}/sync,,after-sales-controller,syncWriteBack,path:id*,,200:ResultRefundApprovalVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-396,运营后台,GET,/api/ticket/after-sales/invoices,,after-sales-controller,invoices,query:query*,,200:ResultAfterSalesPageResultInvoiceRequestVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-397,运营后台,POST,/api/ticket/after-sales/invoices/{id}/issue,,after-sales-controller,issueInvoice,path:id*,application/json:InvoiceIssueRequest,200:ResultInvoiceRequestVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-398,运营后台,POST,/api/ticket/after-sales/invoices/{id}/reject,,after-sales-controller,rejectInvoice,path:id*,application/json:AfterSalesRejectRequest,200:ResultInvoiceRequestVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-399,运营后台,GET,/api/ticket/after-sales/requests,,after-sales-controller,requests,query:query*,,200:ResultAfterSalesPageResultAfterSalesRequestVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-400,运营后台,POST,/api/ticket/after-sales/requests/{refundNo}/approve,,after-sales-controller,approveRequest,path:refundNo*,application/json:AfterSalesHandleRequest,200:ResultAfterSalesRequestVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-401,运营后台,POST,/api/ticket/after-sales/requests/{refundNo}/complete,,after-sales-controller,completeRequest,path:refundNo*,application/json:AfterSalesHandleRequest,200:ResultAfterSalesRequestVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-402,运营后台,POST,/api/ticket/after-sales/requests/{refundNo}/deny,,after-sales-controller,denyRequest,path:refundNo*,application/json:AfterSalesRejectRequest,200:ResultAfterSalesRequestVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-403,运营后台,GET,/api/ticket/after-sales/summary,,after-sales-controller,summary,,,200:ResultAfterSalesSummaryVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-404,运营后台,GET,/api/ticket/orders/page,,user-order-controller,page_3,query:query*,,200:ResultOrderPageResult,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-405,运营后台,GET,/api/ticket/orders/{orderId},,user-order-controller,detail_1,path:orderId*,,200:ResultOrderDetailVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-406,运营后台,POST,/api/ticket/orders/{orderId}/cancel,,user-order-controller,cancel,path:orderId*,application/json:CancelOrderRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-407,运营后台,POST,/api/ticket/orders/{orderId}/modify-address,,user-order-controller,modifyAddress,path:orderId*,application/json:ModifyAddressRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-408,运营后台,GET,/api/ticket/page,,user-ticket-controller,page_2,query:query*,,200:ResultTicketPageResult,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-409,运营后台,GET,/api/ticket/ws-credential,,user-ticket-controller,wsCredential,,,200:ResultWsCredentialVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-410,运营后台,GET,/api/ticket/{id},,user-ticket-controller,detail,path:id*,,200:ResultTicketDetailVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-411,运营后台,GET,/api/ticket/{id}/assist,,user-ticket-controller,assist,path:id*,,200:ResultTicketAssistView,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-412,运营后台,PUT,/api/ticket/{id}/category,,user-ticket-controller,category,path:id*,application/json:TicketCategoryRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-413,运营后台,POST,/api/ticket/{id}/claim,,user-ticket-controller,claim,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-414,运营后台,POST,/api/ticket/{id}/close,,user-ticket-controller,close,path:id*,application/json:TicketCloseRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-415,运营后台,GET,/api/ticket/{id}/execution,,user-ticket-controller,execution,path:id*,,200:ResultTicketExecutionView,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-416,运营后台,POST,/api/ticket/{id}/hold,,user-ticket-controller,hold,path:id*,application/json:TicketHoldRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-417,运营后台,GET,/api/ticket/{id}/messages,,user-ticket-controller,messages_1,path:id*; query:beforeId; query:limit,,200:ResultListTicketMessageVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-418,运营后台,PUT,/api/ticket/{id}/priority,,user-ticket-controller,priority,path:id*,application/json:TicketPriorityRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-419,运营后台,GET,/api/ticket/{id}/receipts/{clientMsgId},,user-ticket-controller,receipt_2,path:id*; path:clientMsgId*,,200:ResultTicketMessageReceiptVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-420,运营后台,POST,/api/ticket/{id}/reply,,user-ticket-controller,reply,path:id*,application/json:TicketReplyRequest,200:ResultTicketMessageVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-421,运营后台,POST,/api/ticket/{id}/resolve,,user-ticket-controller,resolve,path:id*,application/json:TicketResolveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-422,运营后台,POST,/api/ticket/{id}/resume,,user-ticket-controller,resume,path:id*,application/json:TicketResumeRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-423,运营后台,POST,/api/ticket/{id}/transfer,,user-ticket-controller,transfer,path:id*,application/json:TicketTransferRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-424,运营后台,GET,/api/workbench/agent/site,,workbench-agent-controller,site,query:host*; header:X-Workbench-Token*,,200:ResultWorkbenchAgentSiteVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-425,运营后台,POST,/api/workbench/script/generate,,workbench-script-controller,generate,,application/json:WorkbenchTokenCreateRequest,200:ResultString,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-426,运营后台,GET,/api/workbench/site,,workbench-site-controller,page_1,query:query*,,200:ResultPageResultWorkbenchSiteVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-427,运营后台,POST,/api/workbench/site,,workbench-site-controller,create_2,,application/json:WorkbenchSiteSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-428,运营后台,DELETE,/api/workbench/site/{id},,workbench-site-controller,delete_1,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-429,运营后台,PUT,/api/workbench/site/{id},,workbench-site-controller,update_1,path:id*,application/json:WorkbenchSiteSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-430,运营后台,GET,/api/workbench/site/{id}/secret,,workbench-site-controller,secret,path:id*,,200:ResultString,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-431,运营后台,GET,/api/workbench/token,,workbench-token-controller,list_1,,,200:ResultListWorkbenchTokenVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-432,运营后台,POST,/api/workbench/token,,workbench-token-controller,create_1,,application/json:WorkbenchTokenCreateRequest,200:ResultWorkbenchTokenCreatedVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-433,运营后台,DELETE,/api/workbench/token/{id},,workbench-token-controller,revoke,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-434,运营后台,GET,/api/workspace/ai-coding-audit,,ai-coding-audit-controller,page,query:query*,,200:ResultPageResultAiCodingAuditLog,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-435,运营后台,GET,/api/workspace/project,,project-controller,list,query:keyword,,200:ResultListProjectVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-436,运营后台,POST,/api/workspace/project,,project-controller,create,,application/json:ProjectSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-437,运营后台,DELETE,/api/workspace/project/{id},,project-controller,delete,path:id*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-438,运营后台,PUT,/api/workspace/project/{id},,project-controller,update,path:id*,application/json:ProjectSaveRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-439,运营后台,GET,/api/workspace/project/{id}/sessions,,project-controller,listSessions,path:id*,,200:ResultListProjectSessionVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-440,运营后台,POST,/api/workspace/project/{id}/sessions,,project-controller,addSession,path:id*,application/json:AddSessionRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-441,运营后台,DELETE,/api/workspace/project/{id}/sessions/{agentCode}/{sessionId},,project-controller,removeSession,path:id*; path:agentCode*; path:sessionId*,,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-442,运营后台,POST,/api/workspace/{agentCode}/chat/attachment,,chat-controller,parseAttachment,path:agentCode*; query:channel; query:sessionId*,application/json:object,200:ResultChatAttachmentDTO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-443,运营后台,GET,/api/workspace/{agentCode}/chat/attachment/{attachmentId},,chat-controller,attachmentDetail,path:agentCode*; path:attachmentId*,,200:ResultChatAttachmentDTO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-444,运营后台,GET,/api/workspace/{agentCode}/chat/attachment/{attachmentId}/file,,chat-controller,attachmentFile,path:agentCode*; path:attachmentId*,,200:string,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-445,运营后台,POST,/api/workspace/{agentCode}/chat/plan/confirm,,chat-controller,confirmPlan_1,path:agentCode*,application/json:PlanConfirmRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-446,运营后台,GET,/api/workspace/{agentCode}/chat/sessions,,chat-controller,sessions,path:agentCode*; query:page; query:size,,200:ResultPageResultChatSessionSummary,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-447,运营后台,POST,/api/workspace/{agentCode}/chat/sessions/{sessionId}/interrupt,,chat-controller,interrupt_1,path:agentCode*; path:sessionId*,,200:ResultBoolean,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-448,运营后台,GET,/api/workspace/{agentCode}/chat/sessions/{sessionId}/messages,,chat-controller,messages,path:agentCode*; path:sessionId*,,200:ResultListChatMessageVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-449,运营后台,GET,/api/workspace/{agentCode}/chat/sessions/{sessionId}/messages/{messageId}/sources,,chat-knowledge-sources-controller,sources,path:agentCode*; path:sessionId*; path:messageId*,,200:ResultChatKnowledgeSourcesVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-450,运营后台,GET,/api/workspace/{agentCode}/chat/sessions/{sessionId}/messages/{messageId}/sources/{sourceId}/preview,,chat-knowledge-sources-controller,preview,path:agentCode*; path:sessionId*; path:messageId*; path:sourceId*,,200:ResultKnowledgeDocumentPreviewVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-451,运营后台,GET,/api/workspace/{agentCode}/chat/sessions/{sessionId}/receipts/{clientMessageId},,chat-controller,receipt_1,path:agentCode*; path:sessionId*; path:clientMessageId*,,200:ResultChatReceipt,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-452,运营后台,POST,/api/workspace/{agentCode}/chat/stream,,chat-controller,stream_1,path:agentCode*,application/json:ChatRequest,200:数组<ServerSentEventString>,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-453,运营后台,GET,/api/workspace/{agentCode}/vibecoding/artifacts,,vibe-coding-controller,artifacts,path:agentCode*; query:sessionId*,,200:ResultListString,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-454,运营后台,POST,/api/workspace/{agentCode}/vibecoding/commit-message,,vibe-coding-controller,commitMessage,path:agentCode*,application/json:CommitMessageRequest,200:ResultCommitMessageResponse,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-455,运营后台,POST,/api/workspace/{agentCode}/vibecoding/diagnose,,vibe-coding-controller,diagnose,path:agentCode*,application/json:DiagnoseRequest,200:数组<ServerSentEventString>,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-456,运营后台,POST,/api/workspace/{agentCode}/vibecoding/execute,,vibe-coding-controller,execute,path:agentCode*,application/json:CommandExecuteRequest,200:数组<ServerSentEventString>,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-457,运营后台,GET,/api/workspace/{agentCode}/vibecoding/file-content,,vibe-coding-controller,fileContent,path:agentCode*; query:sessionId*; query:path*,,200:ResultWorkspaceFileContent,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-458,运营后台,PUT,/api/workspace/{agentCode}/vibecoding/file-content,,vibe-coding-controller,saveFileContent,path:agentCode*,application/json:SaveFileContentRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-459,运营后台,GET,/api/workspace/{agentCode}/vibecoding/files,,vibe-coding-controller,files,path:agentCode*; query:sessionId*,,200:ResultListWorkspaceFileNode,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-460,运营后台,GET,/api/workspace/{agentCode}/vibecoding/git-diff,,vibe-coding-controller,gitDiff,path:agentCode*; query:sessionId*,,200:ResultGitDiffSummary,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-461,运营后台,POST,/api/workspace/{agentCode}/vibecoding/plan/confirm,,vibe-coding-controller,confirmPlan,path:agentCode*,application/json:PlanConfirmRequest,200:ResultVoid,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-462,运营后台,POST,/api/workspace/{agentCode}/vibecoding/pr-description,,vibe-coding-controller,prDescription,path:agentCode*,application/json:PrDescriptionRequest,200:ResultPrDescriptionResponse,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-463,运营后台,POST,/api/workspace/{agentCode}/vibecoding/refactor,,vibe-coding-controller,refactor,path:agentCode*,application/json:RefactorTask,200:数组<ServerSentEventString>,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-464,运营后台,POST,/api/workspace/{agentCode}/vibecoding/review,,vibe-coding-controller,review_1,path:agentCode*,application/json:ReviewRequest,200:ResultLong,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-465,运营后台,GET,/api/workspace/{agentCode}/vibecoding/review-task/{taskId},,vibe-coding-controller,reviewTask,path:agentCode*; path:taskId*,,200:ResultReviewTaskVO,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-466,运营后台,POST,/api/workspace/{agentCode}/vibecoding/rollback,,vibe-coding-controller,rollback,path:agentCode*,application/json:RollbackRequest,200:ResultRollbackResult,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-467,运营后台,GET,/api/workspace/{agentCode}/vibecoding/sandbox-mode,,vibe-coding-controller,sandboxMode,path:agentCode*,,200:ResultSandboxModeResponse,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-468,运营后台,GET,/api/workspace/{agentCode}/vibecoding/sandbox/config,,vibe-coding-controller,sandboxConfig,path:agentCode*,,200:ResultSandboxConfigView,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-469,运营后台,GET,/api/workspace/{agentCode}/vibecoding/sandbox/sessions,,vibe-coding-controller,sandboxes,path:agentCode*,,200:ResultListManagedSandboxView,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-470,运营后台,DELETE,/api/workspace/{agentCode}/vibecoding/sandbox/sessions/{sessionId},,vibe-coding-controller,cleanupSandbox,path:agentCode*; path:sessionId*,,200:ResultBoolean,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-471,运营后台,POST,/api/workspace/{agentCode}/vibecoding/sessions/{sessionId}/interrupt,,vibe-coding-controller,interrupt,path:agentCode*; path:sessionId*,,200:ResultBoolean,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-472,运营后台,GET,/api/workspace/{agentCode}/vibecoding/sessions/{sessionId}/receipts/{clientMessageId},,vibe-coding-controller,receipt,path:agentCode*; path:sessionId*; path:clientMessageId*,,200:ResultChatReceipt,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归
+A-API-473,运营后台,POST,/api/workspace/{agentCode}/vibecoding/stream,,vibe-coding-controller,stream,path:agentCode*,application/json:ChatRequest,200:数组<ServerSentEventString>,运行时 OpenAPI；业务行为未逐项验证,接口及业务行为对齐,未开始,待核对鉴权、边界、字段、错误和回归

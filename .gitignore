@@ -1,0 +1,23 @@
+# 日志
+*.log
+
+# 本地编辑器/工具设置
+.claude/settings.local.json
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Node
+node_modules/
+dist/
+
+# 密钥与本地环境配置（示例文件 *.example 会保留）
+.env
+.mysql.env

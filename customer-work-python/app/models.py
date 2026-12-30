@@ -1,0 +1,92 @@
+from sqlalchemy import BigInteger, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from .db import Base
+
+
+class User(Base):
+    __tablename__ = 'users'
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    username: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(256))
+    nickname: Mapped[str] = mapped_column(String(80))
+    phone: Mapped[str] = mapped_column(String(32), default='')
+    session_epoch: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Ticket(Base):
+    __tablename__ = 'tickets'
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
+    title: Mapped[str] = mapped_column(String(200), default='客服咨询')
+    category: Mapped[str] = mapped_column(String(32), default='CONSULT')
+    priority: Mapped[str] = mapped_column(String(32), default='NORMAL')
+    status: Mapped[str] = mapped_column(String(32), default='AI_SERVING', index=True)
+    assignee: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    handoff_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resolve_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reopen_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+    updated_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class TicketEvent(Base):
+    __tablename__ = 'ticket_events'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ticket_id: Mapped[str] = mapped_column(ForeignKey('tickets.id'), index=True)
+    event_type: Mapped[str] = mapped_column(String(40))
+    from_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    to_status: Mapped[str] = mapped_column(String(32))
+    actor_type: Mapped[str] = mapped_column(String(20))
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class Message(Base):
+    __tablename__ = 'messages'
+    __table_args__ = (UniqueConstraint('session_id', 'client_msg_id', name='uq_session_client_message'),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    message_id: Mapped[str] = mapped_column(String(40), unique=True)
+    session_id: Mapped[str] = mapped_column(String(40), index=True)
+    ticket_id: Mapped[str] = mapped_column(ForeignKey('tickets.id'))
+    sender_type: Mapped[str] = mapped_column(String(16))
+    sender_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    content: Mapped[str] = mapped_column(Text)
+    client_msg_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class Order(Base):
+    __tablename__ = 'demo_orders'
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
+    product_name: Mapped[str] = mapped_column(String(200))
+    amount: Mapped[str] = mapped_column(String(30))
+    status: Mapped[str] = mapped_column(String(30))
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class Knowledge(Base):
+    __tablename__ = 'knowledge_faq'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    question: Mapped[str] = mapped_column(String(300))
+    answer: Mapped[str] = mapped_column(Text)
+
+
+class MemoryConsent(Base):
+    __tablename__ = 'memory_consent'
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id'), primary_key=True)
+    granted: Mapped[bool] = mapped_column(default=False)
+    version: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    granted_at_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    withdrawn_at_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    updated_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class UserMemory(Base):
+    __tablename__ = 'user_memory'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
+    content: Mapped[str] = mapped_column(String(500))
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)

@@ -1,0 +1,58 @@
+from contextlib import asynccontextmanager
+import logging
+import re
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from pathlib import Path
+from sqlalchemy import text
+
+from . import customer, socket, support
+from .config import settings
+from .db import engine
+
+
+class RedactWebSocketToken(logging.Filter):
+    """The legacy frontend sends its token in a WebSocket query string."""
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        record.msg = re.sub(r'([?&]token=)[^&\s"\]]+', r'\1[redacted]', message, flags=re.IGNORECASE)
+        record.args = ()
+        return True
+
+
+for name in ('uvicorn.error', 'uvicorn.access'):
+    logging.getLogger(name).addFilter(RedactWebSocketToken())
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    if len(settings.jwt_secret) < 32:
+        raise RuntimeError('Set a strong JWT_SECRET in .env before starting')
+    yield
+
+
+app = FastAPI(title='Customer Work Python', lifespan=lifespan)
+app.include_router(customer.router)
+app.include_router(socket.router)
+app.include_router(support.router)
+
+
+@app.get('/support', include_in_schema=False)
+def support_page():
+    return FileResponse(Path(__file__).resolve().parent.parent / 'support' / 'index.html')
+
+
+@app.exception_handler(HTTPException)
+async def http_error(_request: Request, exc: HTTPException):
+    return JSONResponse(status_code=exc.status_code, content={'message': str(exc.detail)})
+
+
+@app.get('/health')
+def health():
+    try:
+        with engine.connect() as conn:
+            conn.execute(text('SELECT 1'))
+        return {'status': 'UP', 'database': 'UP'}
+    except Exception:
+        return JSONResponse(status_code=503, content={'status': 'DOWN', 'database': 'DOWN'})

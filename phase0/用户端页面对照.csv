@@ -1,0 +1,11 @@
+﻿编号,页面名,路由,Java前端组件,目标,Java验证状态,Python状态,验收
+USER-PAGE-001,Login,/login,@/views/Login.vue,保留移动端功能；新增电脑宽屏适配,路由源码已登记；交互待验证,未开始,手机与电脑布局、业务操作、无横向溢出、原功能回归
+USER-PAGE-002,Register,/register,@/views/Register.vue,保留移动端功能；新增电脑宽屏适配,路由源码已登记；交互待验证,未开始,手机与电脑布局、业务操作、无横向溢出、原功能回归
+USER-PAGE-003,Chat,/chat,@/views/Chat.vue,保留移动端功能；新增电脑宽屏适配,路由源码已登记；交互待验证,未开始,手机与电脑布局、业务操作、无横向溢出、原功能回归
+USER-PAGE-004,Messages,/messages,@/views/Messages.vue,保留移动端功能；新增电脑宽屏适配,路由源码已登记；交互待验证,未开始,手机与电脑布局、业务操作、无横向溢出、原功能回归
+USER-PAGE-005,OrderList,/orders,@/views/OrderList.vue,保留移动端功能；新增电脑宽屏适配,路由源码已登记；交互待验证,未开始,手机与电脑布局、业务操作、无横向溢出、原功能回归
+USER-PAGE-006,OrderDetail,/orders/:id,@/views/OrderDetail.vue,保留移动端功能；新增电脑宽屏适配,路由源码已登记；交互待验证,未开始,手机与电脑布局、业务操作、无横向溢出、原功能回归
+USER-PAGE-007,Profile,/profile,@/views/Profile.vue,保留移动端功能；新增电脑宽屏适配,路由源码已登记；交互待验证,未开始,手机与电脑布局、业务操作、无横向溢出、原功能回归
+USER-PAGE-008,ProfileInfo,/profile/info,@/views/ProfileInfo.vue,保留移动端功能；新增电脑宽屏适配,路由源码已登记；交互待验证,未开始,手机与电脑布局、业务操作、无横向溢出、原功能回归
+USER-PAGE-009,PrivacyMemory,/profile/privacy,@/views/PrivacyMemory.vue,保留移动端功能；新增电脑宽屏适配,路由源码已登记；交互待验证,未开始,手机与电脑布局、业务操作、无横向溢出、原功能回归
+USER-PAGE-010,TicketDetail,/tickets/:id,@/views/TicketDetail.vue,保留移动端功能；新增电脑宽屏适配,路由源码已登记；交互待验证,未开始,手机与电脑布局、业务操作、无横向溢出、原功能回归

@@ -1,0 +1,21 @@
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().parent.parent / '.env')
+
+
+@dataclass(frozen=True)
+class Settings:
+    database_url: str = os.getenv('DATABASE_URL', 'sqlite:///./customer_work_dev.db')
+    jwt_secret: str = os.getenv('JWT_SECRET', '')
+    model: str = os.getenv('MODEL_NAME', '')
+    model_base_url: str = os.getenv('MODEL_BASE_URL', '')
+    model_api_key: str = os.getenv('MODEL_API_KEY', '')
+    ai_mode: str = os.getenv('AI_MODE', 'openai-compatible')
+    support_token: str = os.getenv('SUPPORT_TOKEN', '')
+
+
+settings = Settings()

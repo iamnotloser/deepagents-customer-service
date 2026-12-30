@@ -1,0 +1,64 @@
+"""Deep Agent integration. Tools derive identity from the authenticated request."""
+import json
+
+from deepagents import create_deep_agent
+from langchain_core.tools import tool
+from langchain_openai import ChatOpenAI
+from sqlalchemy import select
+
+from .config import settings
+from .db import SessionLocal
+from .memory import memory_store
+from .models import Knowledge, MemoryConsent, Order
+from .presentation import order_view
+
+
+async def answer(user_id: str, history: list[dict]) -> str:
+    if not settings.model_base_url or not settings.model or not settings.model_api_key:
+        raise RuntimeError('尚未配置模型接口地址、模型名称或 API Key')
+
+    @tool
+    def get_my_orders() -> str:
+        """查询当前已登录用户的演示订单。不会查询其他用户的订单。"""
+        with SessionLocal() as db:
+            rows = db.scalars(select(Order).where(Order.user_id == user_id).limit(20)).all()
+            return json.dumps([order_view(o) for o in rows], ensure_ascii=False)
+
+    @tool
+    def search_faq(query: str) -> str:
+        """按用户的问题搜索当前演示知识库，返回匹配的问题与答案。"""
+        with SessionLocal() as db:
+            rows = db.scalars(select(Knowledge).limit(100)).all()
+            # Small deterministic demo search; not a vector retrieval implementation.
+            terms = set(query.strip())
+            ranked = sorted(rows, key=lambda x: len(terms.intersection(x.question)), reverse=True)
+            hits = [x for x in ranked if terms.intersection(x.question)][:3]
+            return json.dumps([{'question': x.question, 'answer': x.answer} for x in hits], ensure_ascii=False)
+
+    @tool
+    def recall_my_preferences() -> str:
+        """仅在用户的问题与个人偏好相关时，查询当前用户授权保存的个人记忆。"""
+        with SessionLocal() as db:
+            consent = db.get(MemoryConsent, user_id)
+            if not consent or not consent.granted:
+                return '用户没有开启长期记忆。'
+            entries = memory_store.list(db, user_id, 20)
+            return json.dumps([e.content for e in entries], ensure_ascii=False)
+
+    model = ChatOpenAI(model=settings.model, base_url=settings.model_base_url,
+                       api_key=settings.model_api_key, timeout=45, max_retries=1)
+    agent = create_deep_agent(
+        model=model,
+        tools=[get_my_orders, search_faq, recall_my_preferences],
+        system_prompt=('你是中文客服助手。请根据工具返回的事实回答，资料不足时明确说明。'
+                       '不要编造订单、退款或物流结果。当前订单和知识库均为演示数据，'
+                       '不要声称能执行退款。用户需要人工时提示使用页面中的转人工按钮。'),
+    )
+    result = await agent.ainvoke({'messages': history}, config={'recursion_limit': 20})
+    final = result['messages'][-1]
+    if getattr(final, 'type', '') != 'ai' or getattr(final, 'tool_calls', None):
+        raise RuntimeError('模型未产生可展示的最终回复')
+    text = final.text
+    if not isinstance(text, str) or not text.strip():
+        raise RuntimeError('模型返回空回复')
+    return text

@@ -1,0 +1,25 @@
+from .models import Message, Order, Ticket, TicketEvent
+
+
+def ticket_view(t: Ticket) -> dict:
+    return {'id': t.id, 'sessionId': t.session_id, 'userId': t.user_id, 'title': t.title,
+            'category': t.category, 'priority': t.priority, 'status': t.status, 'assignee': t.assignee,
+            'handoffReason': t.handoff_reason, 'resolveNote': t.resolve_note, 'reopenCount': t.reopen_count,
+            'createdAtMs': t.created_at_ms, 'updatedAtMs': t.updated_at_ms}
+
+
+def event_view(e: TicketEvent) -> dict:
+    return {'eventType': e.event_type, 'fromStatus': e.from_status, 'toStatus': e.to_status,
+            'actorType': e.actor_type, 'note': e.note, 'createdAtMs': e.created_at_ms}
+
+
+def message_view(m: Message) -> dict:
+    return {'id': m.id, 'messageId': m.message_id, 'sessionId': m.session_id, 'ticketId': m.ticket_id,
+            'senderType': m.sender_type, 'senderId': m.sender_id, 'content': m.content,
+            'clientMsgId': m.client_msg_id, 'createdAtMs': m.created_at_ms}
+
+
+def order_view(o: Order) -> dict:
+    return {'orderId': o.id, 'productId': 'DEMO-PRODUCT', 'productName': o.product_name,
+            'amount': o.amount, 'status': o.status, 'receiverAddr': '演示订单',
+            'logisticsTrace': '演示数据，无真实物流信息', 'createdAtMs': o.created_at_ms}
