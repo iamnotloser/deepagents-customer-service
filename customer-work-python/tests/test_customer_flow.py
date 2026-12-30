@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from app import agent, attachments, avatars, customer
 from app.db import Base, SessionLocal, engine
 from app.main import app
-from app.models import ChatAttachment, CsatSurvey, User
+from app.models import ApprovalRequest, ChatAttachment, CsatSurvey, Order, SlotFillingProgress, User
 
 
 @pytest.fixture
@@ -57,6 +57,20 @@ def chat_exchange(client, user, session_id, client_msg_id, content='你好'):
     assert accepted['type'] == 'chat_accepted'
     assert completed['type'] == 'chat_done'
     return accepted['data']['messageId'], completed['data']['messageId']
+
+
+def seed_order(user_id, order_id, amount='99.00'):
+    with SessionLocal() as db:
+        db.add(Order(id=order_id, user_id=user_id, product_name='测试商品', amount=amount,
+                     status='SHIPPED', created_at_ms=1_700_000_000_000))
+        db.commit()
+
+
+def submit_refund(client, session_id, message):
+    body = {'message': message}
+    if session_id is not None:
+        body['sessionId'] = session_id
+    return client.post('/api/customer/forms/refund', json=body)
 
 
 def test_user_session_ownership_and_conflict(client):
@@ -125,6 +139,190 @@ def test_refund_approvals_auth_pagination_and_session_scope(client):
     assert response.headers['cache-control'] == 'no-store'
     assert response.json() == {'total': 0, 'items': []}
     assert client.get(path, headers=headers(owner), params={'page': 1, 'size': 50}).status_code == 200
+
+
+def test_refund_form_multiturn_collects_and_creates_pending_approval(client, monkeypatch):
+    timestamp = 1_900_000_000_000
+    monkeypatch.setattr(customer, 'now_ms', lambda: timestamp)
+    owner = signup(client, 'refund-form-owner')
+    seed_order(owner['userId'], '20260613001')
+    session_id = client.post('/api/customer/user/sessions', headers=headers(owner)).json()['sessionId']
+
+    first = submit_refund(client, session_id, '我要退款')
+    assert first.status_code == 200
+    assert first.json() == {'sessionId': session_id, 'complete': False,
+                            'nextPrompt': '请提供需要退款的订单号。', 'collected': {}}
+
+    # 追问订单号期间仍未给出订单号：不推进，继续追问订单号。
+    retry = submit_refund(client, session_id, '我找不到订单号')
+    assert retry.status_code == 200
+    assert retry.json() == {'sessionId': session_id, 'complete': False,
+                            'nextPrompt': '请提供需要退款的订单号。', 'collected': {}}
+
+    second = submit_refund(client, session_id, '订单号是 20260613001，谢谢')
+    assert second.status_code == 200
+    assert second.json() == {
+        'sessionId': session_id, 'complete': False,
+        'nextPrompt': '请简要说明退款原因（如：质量问题 / 七天无理由 / 拍错了）。',
+        'collected': {'orderId': '20260613001'},
+    }
+
+    third = submit_refund(client, session_id, '  质量问题  ')
+    assert third.status_code == 200
+    completed = third.json()
+    approval_id = completed['approvalId']
+    assert completed == {
+        'sessionId': session_id, 'complete': True,
+        'collected': {'orderId': '20260613001', 'reason': '质量问题'},
+        'approvalId': approval_id,
+        'message': f'信息已收齐，已生成待人工审批退款单 {approval_id}，人工坐席放行后执行打款。',
+    }
+    assert approval_id.startswith('AP-')
+
+    with SessionLocal() as db:
+        approval = db.get(ApprovalRequest, approval_id)
+        assert approval.type == 'REFUND'
+        assert approval.session_id == session_id
+        assert approval.order_id == '20260613001'
+        assert approval.amount is None
+        assert approval.reason == '质量问题'
+        assert approval.refund_no is None
+        assert approval.created_at_ms == timestamp
+        assert approval.status == 'PENDING'
+        assert approval.decided_at_ms == 0
+        assert approval.execution_status == 'NOT_APPLICABLE'
+        assert db.get(SlotFillingProgress, f'{session_id}:refund') is None
+
+    catalog = client.get(f'/api/customer/user/sessions/{session_id}/refund-approvals', headers=headers(owner))
+    assert catalog.status_code == 200
+    assert catalog.json() == {'total': 1, 'items': [{
+        'id': approval_id, 'orderId': '20260613001', 'amount': None, 'approvalStatus': 'PENDING',
+        'executionStatus': 'NOT_APPLICABLE', 'createdAtMs': timestamp, 'decidedAtMs': 0,
+    }]}
+
+    # 完成后进度已清理：再次提交从订单号重新开始收集。
+    restarted = submit_refund(client, session_id, '我还要退款')
+    assert restarted.json() == {'sessionId': session_id, 'complete': False,
+                               'nextPrompt': '请提供需要退款的订单号。', 'collected': {}}
+
+
+def test_refund_form_extracts_order_id_from_first_turn_and_supports_gmloc(client):
+    numeric = submit_refund(client, 'refund-first-numeric', '订单 20260613001 我要退款')
+    assert numeric.status_code == 200
+    assert numeric.json()['complete'] is False
+    assert numeric.json()['collected'] == {'orderId': '20260613001'}
+    assert numeric.json()['nextPrompt'].startswith('请简要说明退款原因')
+    completed = submit_refund(client, 'refund-first-numeric', '七天无理由')
+    assert completed.json()['complete'] is True
+    assert completed.json()['collected'] == {'orderId': '20260613001', 'reason': '七天无理由'}
+
+    gmloc = submit_refund(client, 'refund-gmloc', 'GMLOC20260613 要退款')
+    assert gmloc.status_code == 200
+    assert gmloc.json()['complete'] is False
+    assert gmloc.json()['collected'] == {'orderId': 'GMLOC20260613'}
+
+    # 少于 6 位数字不视为订单号。
+    short_number = submit_refund(client, 'refund-short-number', '订单 12345 退款')
+    assert short_number.status_code == 200
+    assert short_number.json()['collected'] == {}
+
+
+def test_refund_form_generates_session_id_when_missing_or_blank(client):
+    for payload in ({'message': '我要退款'}, {'sessionId': '', 'message': '我要退款'},
+                    {'sessionId': '   ', 'message': '我要退款'}):
+        response = client.post('/api/customer/forms/refund', json=payload)
+        assert response.status_code == 200
+        generated = response.json()['sessionId']
+        assert re.fullmatch(r'refund-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', generated)
+        assert response.json()['complete'] is False
+
+
+def test_refund_form_keeps_progress_per_session(client):
+    first = submit_refund(client, 'refund-isolated-a', '我要退款')
+    second = submit_refund(client, 'refund-isolated-b', '订单 20260613001 退款')
+    assert first.json()['collected'] == {}
+    assert second.json()['collected'] == {'orderId': '20260613001'}
+
+    resumed = submit_refund(client, 'refund-isolated-a', '20260613002')
+    assert resumed.json()['collected'] == {'orderId': '20260613002'}
+    assert resumed.json()['nextPrompt'].startswith('请简要说明退款原因')
+
+
+def test_refund_form_validation_rejects_blank_and_oversized_input(client):
+    for payload in ({'message': ''}, {'message': '   '}, {}):
+        response = client.post('/api/customer/forms/refund', json=payload)
+        assert response.status_code == 400
+        assert response.json()['message'] == 'message 不能为空'
+    oversized = client.post('/api/customer/forms/refund',
+                            json={'sessionId': 'refund-oversized', 'message': '退' * 4001})
+    assert oversized.status_code in (400, 422)
+    oversized_session = client.post('/api/customer/forms/refund',
+                                    json={'sessionId': 's' * 129, 'message': '我要退款'})
+    assert oversized_session.status_code in (400, 422)
+    with SessionLocal() as db:
+        assert db.get(SlotFillingProgress, 'refund-oversized:refund') is None
+
+
+def test_refund_approval_catalog_filters_owner_session_and_pages(client):
+    owner = signup(client, 'refund-catalog-owner')
+    outsider = signup(client, 'refund-catalog-outsider')
+    owner_session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()['sessionId']
+    outsider_session = client.post('/api/customer/user/sessions', headers=headers(outsider)).json()['sessionId']
+    seed_order(owner['userId'], '20260613001')
+    seed_order(owner['userId'], '20260613002', amount='39.50')
+    seed_order(outsider['userId'], '20260613003')
+
+    with SessionLocal() as db:
+        db.add_all([
+            ApprovalRequest(id='AP-a', type='REFUND', session_id=owner_session, order_id='20260613001',
+                            reason='质量问题', created_at_ms=1000, status='PENDING', decided_at_ms=0,
+                            execution_status='NOT_APPLICABLE', execution_attempts=0),
+            ApprovalRequest(id='AP-b', type='REFUND', session_id=owner_session, order_id='20260613002',
+                            amount='39.50', reason='拍错了', created_at_ms=2000, status='APPROVED',
+                            operator='agent-1', decided_at_ms=2500, execution_status='NOT_APPLICABLE',
+                            execution_attempts=0),
+            ApprovalRequest(id='AP-c', type='REFUND', session_id=owner_session, order_id='20260613002',
+                            reason='同毫秒按 id 倒序', created_at_ms=2000, status='PENDING', decided_at_ms=0,
+                            execution_status='NOT_APPLICABLE', execution_attempts=0),
+            # 他人订单、不存在的订单、非 REFUND 类型、其他会话的审批单都不可见。
+            ApprovalRequest(id='AP-outsider-order', type='REFUND', session_id=owner_session,
+                            order_id='20260613003', reason='他人订单', created_at_ms=3000, status='PENDING',
+                            decided_at_ms=0, execution_status='NOT_APPLICABLE', execution_attempts=0),
+            ApprovalRequest(id='AP-missing-order', type='REFUND', session_id=owner_session,
+                            order_id='20260613999', reason='订单不存在', created_at_ms=3000, status='PENDING',
+                            decided_at_ms=0, execution_status='NOT_APPLICABLE', execution_attempts=0),
+            ApprovalRequest(id='AP-transfer', type='TRANSFER_HUMAN', session_id=owner_session,
+                            order_id='20260613001', reason='转人工', created_at_ms=3000, status='PENDING',
+                            decided_at_ms=0, execution_status='NOT_APPLICABLE', execution_attempts=0),
+            ApprovalRequest(id='AP-other-session', type='REFUND', session_id='refund-other-session',
+                            order_id='20260613001', reason='其他会话', created_at_ms=3000, status='PENDING',
+                            decided_at_ms=0, execution_status='NOT_APPLICABLE', execution_attempts=0),
+            ApprovalRequest(id='AP-outsider-session', type='REFUND', session_id=outsider_session,
+                            order_id='20260613003', reason='他人会话', created_at_ms=3000, status='PENDING',
+                            decided_at_ms=0, execution_status='NOT_APPLICABLE', execution_attempts=0),
+        ])
+        db.commit()
+
+    path = f'/api/customer/user/sessions/{owner_session}/refund-approvals'
+    first_page = client.get(path, headers=headers(owner), params={'page': 1, 'size': 2})
+    assert first_page.status_code == 200
+    assert first_page.headers['cache-control'] == 'no-store'
+    assert first_page.json() == {'total': 3, 'items': [
+        {'id': 'AP-c', 'orderId': '20260613002', 'amount': None, 'approvalStatus': 'PENDING',
+         'executionStatus': 'NOT_APPLICABLE', 'createdAtMs': 2000, 'decidedAtMs': 0},
+        {'id': 'AP-b', 'orderId': '20260613002', 'amount': '39.50', 'approvalStatus': 'APPROVED',
+         'executionStatus': 'NOT_APPLICABLE', 'createdAtMs': 2000, 'decidedAtMs': 2500},
+    ]}
+    second_page = client.get(path, headers=headers(owner), params={'page': 2, 'size': 2})
+    assert second_page.status_code == 200
+    assert second_page.json() == {'total': 3, 'items': [
+        {'id': 'AP-a', 'orderId': '20260613001', 'amount': None, 'approvalStatus': 'PENDING',
+         'executionStatus': 'NOT_APPLICABLE', 'createdAtMs': 1000, 'decidedAtMs': 0},
+    ]}
+    assert client.get(path, headers=headers(owner), params={'page': 3, 'size': 2}).json() == {'total': 3, 'items': []}
+    outsider_path = f'/api/customer/user/sessions/{outsider_session}/refund-approvals'
+    assert client.get(outsider_path, headers=headers(owner)).status_code == 404
+
 
 def test_quota_requires_auth_and_returns_unlimited_snapshot(client):
     path = '/api/customer/user/quota'

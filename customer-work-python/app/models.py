@@ -130,3 +130,37 @@ class ChatAttachment(Base):
     parsed_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class SlotFillingProgress(Base):
+    """多轮槽位收集进度；progress_key = sessionId:formName，对应 Java cw_slot_filling_progress。"""
+    __tablename__ = 'slot_filling_progress'
+    progress_key: Mapped[str] = mapped_column(String(191), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(128), index=True)
+    form_name: Mapped[str] = mapped_column(String(32))
+    asking: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    collected_json: Mapped[str] = mapped_column(Text, default='{}')
+    updated_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class ApprovalRequest(Base):
+    """人工审批单（Human-in-the-Loop）；退款信息收齐后生成 PENDING 待人工审批记录。"""
+    __tablename__ = 'approval_requests'
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    type: Mapped[str] = mapped_column(String(20), index=True)
+    session_id: Mapped[str] = mapped_column(String(128), index=True)
+    order_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    amount: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(String(20), default='PENDING')
+    operator: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    decision_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at_ms: Mapped[int] = mapped_column(BigInteger, default=0)
+    execution_status: Mapped[str] = mapped_column(String(20), default='NOT_APPLICABLE')
+    execution_failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    execution_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    refund_no: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    executed_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    executed_at_ms: Mapped[int] = mapped_column(BigInteger, default=0)
+    write_back_status: Mapped[str] = mapped_column(String(16), default='NONE')

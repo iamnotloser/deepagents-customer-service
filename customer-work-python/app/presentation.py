@@ -1,4 +1,4 @@
-from .models import CsatSurvey, Message, MessageFeedback, Order, Ticket, TicketEvent
+from .models import ApprovalRequest, CsatSurvey, Message, MessageFeedback, Order, Ticket, TicketEvent
 
 
 def ticket_view(t: Ticket) -> dict:
@@ -35,3 +35,10 @@ def order_view(o: Order) -> dict:
     return {'orderId': o.id, 'productId': 'DEMO-PRODUCT', 'productName': o.product_name,
             'amount': o.amount, 'status': o.status, 'receiverAddr': '演示订单',
             'logisticsTrace': '演示数据，无真实物流信息', 'createdAtMs': o.created_at_ms}
+
+
+def refund_approval_view(a: ApprovalRequest) -> dict:
+    """用户可见的退款办理事实：审批与执行状态分别返回，不推断是否到账。"""
+    return {'id': a.id, 'orderId': a.order_id, 'amount': a.amount, 'approvalStatus': a.status,
+            'executionStatus': a.execution_status, 'createdAtMs': a.created_at_ms,
+            'decidedAtMs': a.decided_at_ms}

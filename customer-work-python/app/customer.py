@@ -1,5 +1,8 @@
+import json
 import logging
+import re
 import time
+from dataclasses import dataclass
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
@@ -11,9 +14,14 @@ from sqlalchemy.orm import Session
 
 from . import attachments, avatars, connections
 from .db import get_db
-from .models import CsatSurvey, MemoryConsent, Message, MessageFeedback, Order, Ticket, TicketEvent, User
+from .models import (
+    ApprovalRequest, CsatSurvey, MemoryConsent, Message, MessageFeedback, Order, SlotFillingProgress,
+    Ticket, TicketEvent, User,
+)
 from .memory import memory_store
-from .presentation import csat_view, event_view, feedback_view, message_view, order_view, ticket_view
+from .presentation import (
+    csat_view, event_view, feedback_view, message_view, order_view, refund_approval_view, ticket_view,
+)
 from .security import current_user, issue_token, passwords
 
 logger = logging.getLogger(__name__)
@@ -69,6 +77,11 @@ class FeedbackInput(BaseModel):
     messageId: str = Field(max_length=64)
     type: str = Field(max_length=10)
     comment: str | None = Field(default=None, max_length=500)
+
+
+class RefundFormInput(BaseModel):
+    sessionId: str | None = Field(default=None, max_length=128)
+    message: str = Field(default='', max_length=4000)
 
 
 @router.post('/auth/register')
@@ -326,6 +339,88 @@ def answer_source_preview(session_id: str, message_id: str, source_index: int, r
     return source_error(HTTPException(404, '资料来源不存在'))
 
 
+REFUND_FORM = 'refund'
+REFUND_APPROVAL_TYPE = 'REFUND'
+# 与 Java SlotFillingForm.ORDER_NO_REGEX 一致：GMLOC 前缀单号或 6 位以上数字。
+REFUND_ORDER_PATTERN = re.compile(r'(GMLOC\w+|\d{6,})', re.ASCII)
+
+
+@dataclass(frozen=True)
+class RefundSlot:
+    """退款表单槽位：带 pattern 的槽位可从任意输入抽取，自由文本槽位只在被追问的下一轮整句取值。"""
+    name: str
+    prompt: str
+    pattern: re.Pattern[str] | None = None
+
+    def extract(self, text: str) -> str | None:
+        if self.pattern is None:
+            return None
+        matched = self.pattern.search(text)
+        return matched.group(0) if matched else None
+
+
+REFUND_SLOTS: tuple[RefundSlot, ...] = (
+    RefundSlot('orderId', '请提供需要退款的订单号。', REFUND_ORDER_PATTERN),
+    RefundSlot('reason', '请简要说明退款原因（如：质量问题 / 七天无理由 / 拍错了）。'),
+)
+
+
+def submit_refund_form(db: Session, session_id: str, message: str, timestamp: int) -> dict:
+    """推进退款表单收集一轮；未收齐保存进度并追问，收齐后清理进度并生成待人工审批退款单。"""
+    progress_key = f'{session_id}:{REFUND_FORM}'
+    progress = db.scalar(select(SlotFillingProgress).where(SlotFillingProgress.progress_key == progress_key))
+    collected: dict[str, str] = json.loads(progress.collected_json) if progress and progress.collected_json else {}
+    # 1) 上一轮追问的自由文本槽位：本轮整句 trim 后作为取值。
+    if progress is not None and progress.asking:
+        asked = next((slot for slot in REFUND_SLOTS if slot.name == progress.asking), None)
+        if asked is not None and asked.pattern is None and message.strip():
+            collected[asked.name] = message.strip()
+    # 2) 带正则的未填槽位：尝试从本轮文本抽取。
+    for slot in REFUND_SLOTS:
+        if slot.name not in collected:
+            value = slot.extract(message)
+            if value is not None:
+                collected[slot.name] = value
+    # 3) 第一个必填未填槽位：保存进度并继续追问。
+    missing = next((slot for slot in REFUND_SLOTS if slot.name not in collected), None)
+    if missing is not None:
+        if progress is None:
+            progress = SlotFillingProgress(progress_key=progress_key, session_id=session_id,
+                                           form_name=REFUND_FORM, collected_json='{}', updated_at_ms=timestamp)
+            db.add(progress)
+        progress.asking = missing.name
+        progress.collected_json = json.dumps(collected, ensure_ascii=False)
+        progress.updated_at_ms = timestamp
+        db.commit()
+        return {'sessionId': session_id, 'complete': False, 'nextPrompt': missing.prompt, 'collected': collected}
+    # 收齐：清理进度并生成待人工审批退款单；金额与退款单号留待人工审批/执行流程补齐。
+    if progress is not None:
+        db.delete(progress)
+    approval = ApprovalRequest(
+        id=new_id('AP'), type=REFUND_APPROVAL_TYPE, session_id=session_id, order_id=collected['orderId'],
+        amount=None, reason=collected['reason'], created_at_ms=timestamp,
+        status='PENDING', decided_at_ms=0, execution_status='NOT_APPLICABLE', execution_attempts=0,
+    )
+    db.add(approval)
+    db.commit()
+    return {
+        'sessionId': session_id,
+        'complete': True,
+        'collected': collected,
+        'approvalId': approval.id,
+        'message': f'信息已收齐，已生成待人工审批退款单 {approval.id}，人工坐席放行后执行打款。',
+    }
+
+
+@router.post('/forms/refund')
+def collect_refund_form(data: RefundFormInput, db: Session = Depends(get_db)):
+    # Java 基线未把该端点列入用户 JWT 保护路径，Python 保持同样的匿名可调用契约。
+    if not data.message.strip():
+        raise HTTPException(400, 'message 不能为空')
+    session_id = data.sessionId if data.sessionId and data.sessionId.strip() else f'refund-{uuid4()}'
+    return submit_refund_form(db, session_id, data.message, now_ms())
+
+
 @router.get('/user/sessions/{session_id}/refund-approvals')
 def refund_approvals(session_id: str, response: Response, page: int = 1, size: int = 10,
                      user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -333,8 +428,17 @@ def refund_approvals(session_id: str, response: Response, page: int = 1, size: i
     if page < 1 or size < 1 or size > 50:
         raise HTTPException(400, 'invalid pagination')
     owned_session(db, user.id, session_id)
-    # 当前 Python 原型尚无退款信息收集/审批流程，先提供契约稳定的空只读目录。
-    return {'total': 0, 'items': []}
+    # 只返回本人订单关联的 REFUND 审批单，审批与执行状态分别返回，不做是否到账的推断。
+    conditions = (ApprovalRequest.type == REFUND_APPROVAL_TYPE, ApprovalRequest.session_id == session_id,
+                  Order.user_id == user.id)
+    total = db.scalar(select(func.count()).select_from(ApprovalRequest)
+                      .join(Order, Order.id == ApprovalRequest.order_id).where(*conditions))
+    rows = db.scalars(
+        select(ApprovalRequest).join(Order, Order.id == ApprovalRequest.order_id).where(*conditions)
+        .order_by(ApprovalRequest.created_at_ms.desc(), ApprovalRequest.id.desc())
+        .offset((page - 1) * size).limit(size)
+    ).all()
+    return {'total': total, 'items': [refund_approval_view(row) for row in rows]}
 
 @router.get('/user/sessions/{session_id}/receipts/{client_id}')
 def receipt(session_id: str, client_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
