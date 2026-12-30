@@ -402,6 +402,13 @@ def feedback_detail(message_id: str, user: User = Depends(current_user), db: Ses
     return feedback_view(feedback)
 
 
+@router.get('/user/quota')
+def quota(user: User = Depends(current_user)):
+    # 当前 Python 原型尚未启用分层限流，返回与 Java SubjectQuotaUsage.unlimited() 一致的空快照。
+    return {'levelCode': None, 'windowSeconds': 0, 'tokenUsed': 0, 'tokenLimit': 0,
+            'tokenRemaining': -1, 'requestUsed': 0, 'requestLimit': 0,
+            'requestRemaining': -1, 'limited': False}
+
 @router.get('/user/orders')
 def orders(user: User = Depends(current_user), db: Session = Depends(get_db)):
     return [order_view(o) for o in db.scalars(select(Order).where(Order.user_id == user.id)).all()]

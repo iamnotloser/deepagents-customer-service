@@ -99,6 +99,25 @@ def test_revocation_invalidates_old_token(client):
     assert client.get('/api/customer/auth/me', headers=headers(user)).status_code == 401
 
 
+
+def test_quota_requires_auth_and_returns_unlimited_snapshot(client):
+    path = '/api/customer/user/quota'
+    assert client.get(path).status_code == 401
+    user = signup(client, 'quota-user')
+    response = client.get(path, headers=headers(user))
+    assert response.status_code == 200
+    assert response.json() == {
+        'levelCode': None,
+        'windowSeconds': 0,
+        'tokenUsed': 0,
+        'tokenLimit': 0,
+        'tokenRemaining': -1,
+        'requestUsed': 0,
+        'requestLimit': 0,
+        'requestRemaining': -1,
+        'limited': False,
+    }
+
 def test_memory_consent_isolation_and_withdrawal(client):
     owner = signup(client, 'memory-owner')
     other = signup(client, 'memory-other')
