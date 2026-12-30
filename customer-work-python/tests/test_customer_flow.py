@@ -493,3 +493,35 @@ def test_feedback_validation_rejects_bad_payload(client):
     assert client.post(path, headers=headers(user), json={**base, 'type': 'UP', 'sessionId': '   '}).status_code == 400
     assert client.post(path, headers=headers(user), json={**base, 'type': 'UP', 'comment': 'x' * 501}).status_code in (400, 422)
     assert client.post(path, headers=headers(user), json={**base, 'type': 'UP', 'comment': 'x' * 500}).status_code == 200
+
+
+def test_answer_sources_scope_and_empty_retention(client):
+    owner = signup(client, 'source-owner')
+    outsider = signup(client, 'source-outsider')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    user_message_id, bot_message_id = chat_exchange(client, owner, session['sessionId'], 'source-msg-1')
+    session_id = session['sessionId']
+    base = f'/api/customer/user/sessions/{session_id}/messages/{bot_message_id}/sources'
+
+    assert client.get(base).status_code == 401
+    assert client.get(base + '/0').status_code == 401
+
+    listed = client.get(base, headers=headers(owner))
+    assert listed.status_code == 200
+    assert listed.json() == []
+    assert listed.headers['cache-control'] == 'no-store'
+
+    # 非本人会话、用户消息、跨会话消息和不存在的消息都不能成为来源读取入口。
+    assert client.get(base, headers=headers(outsider)).status_code == 404
+    assert client.get(base, headers=headers(outsider)).headers['cache-control'] == 'no-store'
+    user_source_path = f'/api/customer/user/sessions/{session_id}/messages/{user_message_id}/sources'
+    assert client.get(user_source_path, headers=headers(owner)).status_code == 404
+    wrong_message = f'/api/customer/user/sessions/{session_id}/messages/MSG-not-exists/sources'
+    assert client.get(wrong_message, headers=headers(owner)).status_code == 404
+
+    # 当前没有留存证据；任何预览索引都按 Java 契约返回不可访问。
+    for index in (0, -1):
+        preview = client.get(f'{base}/{index}', headers=headers(owner))
+        assert preview.status_code == 404
+        assert preview.headers['cache-control'] == 'no-store'
+        assert preview.json()['message'] == '资料来源不存在'
