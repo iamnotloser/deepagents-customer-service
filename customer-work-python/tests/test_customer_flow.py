@@ -160,3 +160,106 @@ def test_handoff_during_model_call_does_not_send_late_ai_reply(client, monkeypat
         assert ws.receive_json()['type'] == 'system'
     history = client.get('/api/customer/user/sessions/' + session['sessionId'] + '/messages', headers=headers(user)).json()
     assert [item['senderType'] for item in history] == ['USER']
+
+
+def test_reject_ticket_returns_to_processing_and_records_event(client):
+    user = signup(client, 'reject-user')
+    session = client.post('/api/customer/user/sessions', headers=headers(user)).json()
+    ticket_id = session['ticketId']
+    support_headers = {'X-Support-Token': os.environ['SUPPORT_TOKEN']}
+    assert client.post(f'/api/customer/user/tickets/{ticket_id}/handoff', headers=headers(user), json={'reason': '需要人工'}).status_code == 200
+    assert client.post(f'/api/support/tickets/{ticket_id}/claim', headers=support_headers).status_code == 200
+    assert client.post(f'/api/support/tickets/{ticket_id}/resolve', headers=support_headers).status_code == 200
+
+    with client.websocket_connect('/ws/user?token=' + user['token']) as ws:
+        rejected = client.post(f'/api/customer/user/tickets/{ticket_id}/reject', headers=headers(user), json={'reason': '仍未解决'})
+        assert rejected.status_code == 200
+        assert rejected.json()['status'] == 'PROCESSING'
+        assert rejected.json()['resolveNote'] == '仍未解决'
+        event = ws.receive_json()
+        assert event['type'] == 'ticket_event'
+        assert event['data']['eventType'] == 'REJECT'
+        assert event['data']['fromStatus'] == 'WAITING_CONFIRM'
+        assert event['data']['toStatus'] == 'PROCESSING'
+        assert event['data']['actorType'] == 'USER'
+
+    detail = client.get(f'/api/customer/user/tickets/{ticket_id}', headers=headers(user)).json()
+    assert detail['ticket']['status'] == 'PROCESSING'
+    assert detail['events'][-1]['eventType'] == 'REJECT'
+    assert detail['events'][-1]['note'] == '仍未解决'
+    assert client.post(f'/api/customer/user/tickets/{ticket_id}/reject', headers=headers(user), json={'reason': '重复'}).status_code == 409
+
+
+def test_close_reopen_conflict_and_idempotent_active_reopen(client):
+    user = signup(client, 'reopen-user')
+    first = client.post('/api/customer/user/sessions', headers=headers(user)).json()
+    first_ticket = first['ticketId']
+
+    with client.websocket_connect('/ws/user?token=' + user['token']) as ws:
+        closed = client.post(f'/api/customer/user/tickets/{first_ticket}/close', headers=headers(user))
+        assert closed.status_code == 200
+        assert closed.json()['status'] == 'CLOSED'
+        event = ws.receive_json()
+        assert event['data']['eventType'] == 'CLOSE'
+        assert event['data']['fromStatus'] == 'AI_SERVING'
+        assert event['data']['toStatus'] == 'CLOSED'
+
+        reopened = client.post(f'/api/customer/user/tickets/{first_ticket}/reopen', headers=headers(user), json={'reason': '继续咨询'})
+        assert reopened.status_code == 200
+        assert reopened.json()['status'] == 'AI_SERVING'
+        assert reopened.json()['reopenCount'] == 1
+        assert reopened.json()['handoffReason'] == '继续咨询'
+        event = ws.receive_json()
+        assert event['data']['eventType'] == 'REOPEN'
+        assert event['data']['fromStatus'] == 'CLOSED'
+        assert event['data']['toStatus'] == 'AI_SERVING'
+
+        repeated = client.post(f'/api/customer/user/tickets/{first_ticket}/reopen', headers=headers(user), json={'reason': '重复重开'})
+        assert repeated.status_code == 200
+        assert repeated.json()['reopenCount'] == 1
+        detail = client.get(f'/api/customer/user/tickets/{first_ticket}', headers=headers(user)).json()
+        assert [item['eventType'] for item in detail['events']].count('REOPEN') == 1
+
+        assert client.post(f'/api/customer/user/tickets/{first_ticket}/close', headers=headers(user)).status_code == 200
+        assert ws.receive_json()['data']['eventType'] == 'CLOSE'
+
+        second = client.post('/api/customer/user/sessions', headers=headers(user)).json()
+        conflict = client.post(f'/api/customer/user/tickets/{first_ticket}/reopen', headers=headers(user), json={'reason': '再次咨询'})
+        assert conflict.status_code == 409
+        assert conflict.json() == {
+            'code': 'TICKET-ACTIVE-SESSION-EXISTS',
+            'message': '存在进行中的会话，请先结束后再重开',
+            'sessionId': second['sessionId'],
+            'ticketId': second['ticketId'],
+            'status': 'AI_SERVING',
+        }
+
+        assert client.post(f"/api/customer/user/tickets/{second['ticketId']}/close", headers=headers(user)).status_code == 200
+        assert ws.receive_json()['data']['eventType'] == 'CLOSE'
+        reopened_again = client.post(f'/api/customer/user/tickets/{first_ticket}/reopen', headers=headers(user), json={'reason': '再次咨询'})
+        assert reopened_again.status_code == 200
+        assert reopened_again.json()['reopenCount'] == 2
+        assert ws.receive_json()['data']['eventType'] == 'REOPEN'
+
+
+def test_force_close_default_reason_and_ticket_ownership(client):
+    owner = signup(client, 'force-owner')
+    outsider = signup(client, 'force-outsider')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    ticket_id = session['ticketId']
+    assert client.post(f'/api/customer/user/tickets/{ticket_id}/handoff', headers=headers(owner), json={'reason': '需要人工'}).status_code == 200
+    assert client.post(f'/api/customer/user/tickets/{ticket_id}/close', headers=headers(owner)).status_code == 409
+
+    with client.websocket_connect('/ws/user?token=' + owner['token']) as ws:
+        forced = client.post(f'/api/customer/user/tickets/{ticket_id}/close', headers=headers(owner), json={'force': True})
+        assert forced.status_code == 200
+        assert forced.json()['status'] == 'CLOSED'
+        assert forced.json()['resolveNote'] == 'user force close'
+        event = ws.receive_json()
+        assert event['data']['eventType'] == 'FORCE_CLOSE'
+        assert event['data']['fromStatus'] == 'WAITING_AGENT'
+        assert event['data']['toStatus'] == 'CLOSED'
+
+    assert client.post(f'/api/customer/user/tickets/{ticket_id}/close', headers=headers(owner), json={'force': True}).status_code == 409
+    for action in ('reject', 'reopen', 'close'):
+        assert client.post(f'/api/customer/user/tickets/{ticket_id}/{action}', headers=headers(outsider), json={}).status_code == 404

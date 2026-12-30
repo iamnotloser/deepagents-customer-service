@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from . import connections
 from .db import get_db
 from .models import MemoryConsent, Message, Order, Ticket, TicketEvent, User
 from .memory import memory_store
@@ -40,6 +41,11 @@ class Login(BaseModel):
 
 class Reason(BaseModel):
     reason: str = Field(default='', max_length=1000)
+
+
+class CloseRequest(BaseModel):
+    force: bool = False
+    reason: str | None = Field(default=None, max_length=1000)
 
 
 class ConsentInput(BaseModel):
@@ -108,6 +114,21 @@ def owned_session(db: Session, user_id: str, session_id: str) -> Ticket:
     if ticket is None:
         raise HTTPException(404, '会话不存在')
     return ticket
+
+
+async def publish_ticket_event(ticket: Ticket, event: TicketEvent) -> None:
+    await connections.publish(ticket.user_id, {
+        'type': 'ticket_event',
+        'data': {
+            'ticketId': ticket.id,
+            'eventId': event.id,
+            'eventType': event.event_type,
+            'fromStatus': event.from_status,
+            'toStatus': event.to_status,
+            'actorType': event.actor_type,
+            'ts': event.created_at_ms,
+        },
+    })
 
 
 @router.post('/user/sessions')
@@ -192,6 +213,91 @@ def confirm(ticket_id: str, user: User = Depends(current_user), db: Session = De
     db.add(TicketEvent(ticket_id=ticket.id, event_type='CONFIRM', from_status='WAITING_CONFIRM',
                        to_status='RESOLVED', actor_type='USER', created_at_ms=timestamp))
     db.commit()
+    return ticket_view(ticket)
+
+
+@router.post('/user/tickets/{ticket_id}/reject')
+async def reject(ticket_id: str, data: Reason | None = None, user: User = Depends(current_user),
+                 db: Session = Depends(get_db)):
+    ticket = owned_ticket(db, user.id, ticket_id)
+    db.refresh(ticket, with_for_update=True)
+    if ticket.status != 'WAITING_CONFIRM':
+        raise HTTPException(409, '当前工单不需要反馈未解决')
+    timestamp = now_ms()
+    reason = data.reason if data else None
+    from_status = ticket.status
+    ticket.status, ticket.resolve_note, ticket.updated_at_ms = 'PROCESSING', reason, timestamp
+    event = TicketEvent(ticket_id=ticket.id, event_type='REJECT', from_status=from_status,
+                        to_status='PROCESSING', actor_type='USER', note=reason, created_at_ms=timestamp)
+    db.add(event)
+    db.commit()
+    await publish_ticket_event(ticket, event)
+    return ticket_view(ticket)
+
+
+@router.post('/user/tickets/{ticket_id}/reopen')
+async def reopen(ticket_id: str, data: Reason | None = None, user: User = Depends(current_user),
+                 db: Session = Depends(get_db)):
+    ticket = owned_ticket(db, user.id, ticket_id)
+    # Serialize with create_session on the user row before checking the active-session constraint.
+    db.scalar(select(User).where(User.id == user.id).with_for_update())
+    active = db.scalar(select(Ticket).where(Ticket.user_id == user.id, Ticket.status.in_(ACTIVE))
+                       .with_for_update().execution_options(populate_existing=True))
+    if active:
+        # Concurrent repeats of the same reopen are idempotent and must not append another event.
+        if active.id == ticket.id:
+            return ticket_view(active)
+        return JSONResponse(status_code=409, content={
+            'code': 'TICKET-ACTIVE-SESSION-EXISTS',
+            'message': '存在进行中的会话，请先结束后再重开',
+            'sessionId': active.session_id,
+            'ticketId': active.id,
+            'status': active.status,
+        })
+    db.refresh(ticket, with_for_update=True)
+    if ticket.status not in ('RESOLVED', 'CLOSED'):
+        raise HTTPException(409, '当前工单状态不能重新打开')
+    timestamp = now_ms()
+    reason = data.reason if data else None
+    from_status = ticket.status
+    ticket.status = 'AI_SERVING'
+    ticket.assignee = None
+    ticket.handoff_reason = reason
+    ticket.reopen_count += 1
+    ticket.updated_at_ms = timestamp
+    event = TicketEvent(ticket_id=ticket.id, event_type='REOPEN', from_status=from_status,
+                        to_status='AI_SERVING', actor_type='USER', note=reason, created_at_ms=timestamp)
+    db.add(event)
+    db.commit()
+    await publish_ticket_event(ticket, event)
+    return ticket_view(ticket)
+
+
+@router.post('/user/tickets/{ticket_id}/close')
+async def close(ticket_id: str, data: CloseRequest | None = None, user: User = Depends(current_user),
+                db: Session = Depends(get_db)):
+    ticket = owned_ticket(db, user.id, ticket_id)
+    db.refresh(ticket, with_for_update=True)
+    force = bool(data and data.force)
+    reason = data.reason if data else None
+    from_status = ticket.status
+    if force:
+        if from_status == 'CLOSED':
+            raise HTTPException(409, '工单已经关闭')
+        event_type = 'FORCE_CLOSE'
+        note = reason if reason and reason.strip() else 'user force close'
+    else:
+        if from_status not in ('AI_SERVING', 'RESOLVED', 'WAITING_CONFIRM'):
+            raise HTTPException(409, '当前工单状态不能直接关闭')
+        event_type = 'CLOSE'
+        note = reason
+    timestamp = now_ms()
+    ticket.status, ticket.resolve_note, ticket.updated_at_ms = 'CLOSED', note, timestamp
+    event = TicketEvent(ticket_id=ticket.id, event_type=event_type, from_status=from_status,
+                        to_status='CLOSED', actor_type='USER', note=note, created_at_ms=timestamp)
+    db.add(event)
+    db.commit()
+    await publish_ticket_event(ticket, event)
     return ticket_view(ticket)
 
 
