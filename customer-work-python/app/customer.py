@@ -1,7 +1,7 @@
 import time
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -195,6 +195,16 @@ def history(session_id: str, beforeId: int | None = None, limit: int = Query(def
     items = db.scalars(q.order_by(Message.id.desc()).limit(limit)).all()
     return [message_view(m) for m in reversed(items)]
 
+
+@router.get('/user/sessions/{session_id}/refund-approvals')
+def refund_approvals(session_id: str, response: Response, page: int = 1, size: int = 10,
+                     user: User = Depends(current_user), db: Session = Depends(get_db)):
+    response.headers['Cache-Control'] = 'no-store'
+    if page < 1 or size < 1 or size > 50:
+        raise HTTPException(400, 'invalid pagination')
+    owned_session(db, user.id, session_id)
+    # 当前 Python 原型尚无退款信息收集/审批流程，先提供契约稳定的空只读目录。
+    return {'total': 0, 'items': []}
 
 @router.get('/user/sessions/{session_id}/receipts/{client_id}')
 def receipt(session_id: str, client_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):

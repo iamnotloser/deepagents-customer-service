@@ -100,6 +100,26 @@ def test_revocation_invalidates_old_token(client):
 
 
 
+
+def test_refund_approvals_auth_pagination_and_session_scope(client):
+    owner = signup(client, 'refund-owner')
+    outsider = signup(client, 'refund-outsider')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    path = f"/api/customer/user/sessions/{session['sessionId']}/refund-approvals"
+
+    assert client.get(path).status_code == 401
+    for params in ({'page': 0}, {'page': -1}, {'size': 0}, {'size': 51}):
+        invalid = client.get(path, headers=headers(outsider), params=params)
+        assert invalid.status_code == 400
+        assert invalid.json()['message'] == 'invalid pagination'
+    assert client.get(path, headers=headers(outsider)).status_code == 404
+
+    response = client.get(path, headers=headers(owner))
+    assert response.status_code == 200
+    assert response.headers['cache-control'] == 'no-store'
+    assert response.json() == {'total': 0, 'items': []}
+    assert client.get(path, headers=headers(owner), params={'page': 1, 'size': 50}).status_code == 200
+
 def test_quota_requires_auth_and_returns_unlimited_snapshot(client):
     path = '/api/customer/user/quota'
     assert client.get(path).status_code == 401
