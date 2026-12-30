@@ -10,9 +10,9 @@ from sqlalchemy.orm import Session
 
 from . import connections
 from .db import get_db
-from .models import MemoryConsent, Message, MessageFeedback, Order, Ticket, TicketEvent, User
+from .models import CsatSurvey, MemoryConsent, Message, MessageFeedback, Order, Ticket, TicketEvent, User
 from .memory import memory_store
-from .presentation import event_view, feedback_view, message_view, order_view, ticket_view
+from .presentation import csat_view, event_view, feedback_view, message_view, order_view, ticket_view
 from .security import current_user, issue_token, passwords
 
 router = APIRouter(prefix='/api/customer')
@@ -123,6 +123,16 @@ def owned_session(db: Session, user_id: str, session_id: str) -> Ticket:
     return ticket
 
 
+def invite_csat(db: Session, session_id: str, timestamp: int) -> CsatSurvey:
+    """工单进入终态时幂等发出 CSAT 邀请；已有记录时保留邀请时间和评分。"""
+    survey = db.get(CsatSurvey, session_id)
+    if survey is None:
+        survey = CsatSurvey(session_id=session_id, scope_id='default', score=None, comment=None,
+                            invited_at_ms=timestamp, submitted_at_ms=0)
+        db.add(survey)
+    return survey
+
+
 async def publish_ticket_event(ticket: Ticket, event: TicketEvent) -> None:
     await connections.publish(ticket.user_id, {
         'type': 'ticket_event',
@@ -219,6 +229,7 @@ def confirm(ticket_id: str, user: User = Depends(current_user), db: Session = De
     ticket.status, ticket.updated_at_ms = 'RESOLVED', timestamp
     db.add(TicketEvent(ticket_id=ticket.id, event_type='CONFIRM', from_status='WAITING_CONFIRM',
                        to_status='RESOLVED', actor_type='USER', created_at_ms=timestamp))
+    invite_csat(db, ticket.session_id, timestamp)
     db.commit()
     return ticket_view(ticket)
 
@@ -303,9 +314,37 @@ async def close(ticket_id: str, data: CloseRequest | None = None, user: User = D
     event = TicketEvent(ticket_id=ticket.id, event_type=event_type, from_status=from_status,
                         to_status='CLOSED', actor_type='USER', note=note, created_at_ms=timestamp)
     db.add(event)
+    invite_csat(db, ticket.session_id, timestamp)
     db.commit()
     await publish_ticket_event(ticket, event)
     return ticket_view(ticket)
+
+
+@router.get('/csat/{session_id}')
+def csat_status(session_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    owned_session(db, user.id, session_id)
+    survey = db.get(CsatSurvey, session_id)
+    if survey is None:
+        raise HTTPException(404, '满意度调查不存在')
+    return csat_view(survey)
+
+
+@router.post('/csat/{session_id}')
+def submit_csat(session_id: str, score: int = Query(...), comment: str | None = Query(default=None),
+                user: User = Depends(current_user), db: Session = Depends(get_db)):
+    owned_session(db, user.id, session_id)
+    if score < 1 or score > 5:
+        raise HTTPException(400, '评分必须为 1-5')
+    timestamp = now_ms()
+    survey = db.get(CsatSurvey, session_id)
+    if survey is None:
+        survey = CsatSurvey(session_id=session_id, scope_id='default', score=score, comment=comment,
+                            invited_at_ms=timestamp, submitted_at_ms=timestamp)
+        db.add(survey)
+    else:
+        survey.score, survey.comment, survey.submitted_at_ms = score, comment, timestamp
+    db.commit()
+    return csat_view(survey)
 
 
 @router.post('/feedback')

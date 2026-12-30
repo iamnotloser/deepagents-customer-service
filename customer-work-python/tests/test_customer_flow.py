@@ -274,6 +274,128 @@ def test_force_close_default_reason_and_ticket_ownership(client):
     for action in ('reject', 'reopen', 'close'):
         assert client.post(f'/api/customer/user/tickets/{ticket_id}/{action}', headers=headers(outsider), json={}).status_code == 404
 
+
+def test_csat_invite_on_confirm_submit_and_scope(client):
+    owner = signup(client, 'csat-confirm-owner')
+    outsider = signup(client, 'csat-confirm-outsider')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    session_id = session['sessionId']
+    ticket_id = session['ticketId']
+    path = f'/api/customer/csat/{session_id}'
+
+    assert client.get(path).status_code == 401
+    assert client.get(path, headers=headers(owner)).status_code == 404
+    assert client.get(path, headers=headers(outsider)).status_code == 404
+
+    assert client.post(f'/api/customer/user/tickets/{ticket_id}/handoff', headers=headers(owner),
+                       json={'reason': '需要人工'}).status_code == 200
+    assert client.get(path, headers=headers(owner)).status_code == 404
+
+    support_headers = {'X-Support-Token': os.environ['SUPPORT_TOKEN']}
+    assert client.post(f'/api/support/tickets/{ticket_id}/claim', headers=support_headers).status_code == 200
+    assert client.post(f'/api/support/tickets/{ticket_id}/resolve', headers=support_headers).status_code == 200
+    # 人工结案只到 WAITING_CONFIRM，用户确认后进入 RESOLVED 才发邀请。
+    assert client.get(path, headers=headers(owner)).status_code == 404
+
+    assert client.post(f'/api/customer/user/tickets/{ticket_id}/confirm', headers=headers(owner)).status_code == 200
+    invited = client.get(path, headers=headers(owner))
+    assert invited.status_code == 200
+    invited_body = invited.json()
+    assert invited_body['sessionId'] == session_id
+    assert invited_body['scopeId'] == 'default'
+    assert invited_body['score'] is None
+    assert invited_body['comment'] is None
+    assert invited_body['invitedAtMs'] > 0
+    assert invited_body['submittedAtMs'] == 0
+    assert invited_body['answered'] is False
+    assert invited_body['satisfied'] is False
+    assert client.get(path, headers=headers(outsider)).status_code == 404
+
+    high = client.post(path, headers=headers(owner), params={'score': 5, 'comment': '非常满意'})
+    assert high.status_code == 200
+    high_body = high.json()
+    assert high_body['score'] == 5
+    assert high_body['comment'] == '非常满意'
+    assert high_body['invitedAtMs'] == invited_body['invitedAtMs']
+    assert high_body['submittedAtMs'] >= invited_body['invitedAtMs']
+    assert high_body['answered'] is True
+    assert high_body['satisfied'] is True
+
+    mid = client.post(path, headers=headers(owner), params={'score': 3, 'comment': '一般'})
+    assert mid.status_code == 200
+    assert mid.json()['score'] == 3
+    assert mid.json()['answered'] is True
+    assert mid.json()['satisfied'] is False
+    assert mid.json()['invitedAtMs'] == invited_body['invitedAtMs']
+
+    boundary = client.post(path, headers=headers(owner), params={'score': 4})
+    assert boundary.status_code == 200
+    assert boundary.json()['satisfied'] is True
+    assert client.get(path, headers=headers(owner)).json() == boundary.json()
+    assert client.post(path, headers=headers(outsider), params={'score': 5}).status_code == 404
+
+
+def test_csat_direct_submit_and_validation(client):
+    owner = signup(client, 'csat-direct-owner')
+    outsider = signup(client, 'csat-direct-outsider')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    path = f"/api/customer/csat/{session['sessionId']}"
+
+    submitted = client.post(path, headers=headers(owner), params={'score': 2, 'comment': '还没解决'})
+    assert submitted.status_code == 200
+    body = submitted.json()
+    assert body['score'] == 2
+    assert body['comment'] == '还没解决'
+    assert body['invitedAtMs'] > 0
+    assert body['submittedAtMs'] >= body['invitedAtMs']
+    assert body['answered'] is True
+    assert body['satisfied'] is False
+
+    for bad_score in (0, 6):
+        response = client.post(path, headers=headers(owner), params={'score': bad_score})
+        assert response.status_code == 400
+        assert response.json()['message'] == '评分必须为 1-5'
+    assert client.post(path, headers=headers(owner)).status_code == 422
+    assert client.get(path, headers=headers(owner)).json() == body
+    assert client.get(path, headers=headers(outsider)).status_code == 404
+    assert client.post(path, headers=headers(outsider), params={'score': 5}).status_code == 404
+
+
+def test_csat_close_reopen_is_idempotent_and_force_close_invites(client):
+    owner = signup(client, 'csat-close-owner')
+    first = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    first_path = f"/api/customer/csat/{first['sessionId']}"
+
+    assert client.post(f"/api/customer/user/tickets/{first['ticketId']}/close", headers=headers(owner)).status_code == 200
+    invited = client.get(first_path, headers=headers(owner))
+    assert invited.status_code == 200
+    assert invited.json()['answered'] is False
+
+    scored = client.post(first_path, headers=headers(owner), params={'score': 5}).json()
+    assert client.post(f"/api/customer/user/tickets/{first['ticketId']}/reopen", headers=headers(owner),
+                       json={'reason': '继续咨询'}).status_code == 200
+    after_reopen = client.get(first_path, headers=headers(owner)).json()
+    assert after_reopen['score'] == 5
+    assert after_reopen['invitedAtMs'] == scored['invitedAtMs']
+
+    assert client.post(f"/api/customer/user/tickets/{first['ticketId']}/close", headers=headers(owner)).status_code == 200
+    after_reclose = client.get(first_path, headers=headers(owner)).json()
+    assert after_reclose['score'] == 5
+    assert after_reclose['invitedAtMs'] == scored['invitedAtMs']
+    assert after_reclose['submittedAtMs'] == scored['submittedAtMs']
+
+    second = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    second_path = f"/api/customer/csat/{second['sessionId']}"
+    assert client.post(f"/api/customer/user/tickets/{second['ticketId']}/handoff", headers=headers(owner),
+                       json={'reason': '需要人工'}).status_code == 200
+    assert client.get(second_path, headers=headers(owner)).status_code == 404
+    assert client.post(f"/api/customer/user/tickets/{second['ticketId']}/close", headers=headers(owner),
+                       json={'force': True}).status_code == 200
+    forced = client.get(second_path, headers=headers(owner))
+    assert forced.status_code == 200
+    assert forced.json()['scopeId'] == 'default'
+    assert forced.json()['answered'] is False
+
 def test_feedback_upsert_and_session_scope(client):
     owner = signup(client, 'feedback-owner')
     outsider = signup(client, 'feedback-outsider')

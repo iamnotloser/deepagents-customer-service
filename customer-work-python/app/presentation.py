@@ -1,4 +1,4 @@
-from .models import Message, MessageFeedback, Order, Ticket, TicketEvent
+from .models import CsatSurvey, Message, MessageFeedback, Order, Ticket, TicketEvent
 
 
 def ticket_view(t: Ticket) -> dict:
@@ -22,6 +22,13 @@ def message_view(m: Message) -> dict:
 def feedback_view(f: MessageFeedback) -> dict:
     return {'messageId': f.message_id, 'sessionId': f.session_id, 'type': f.type,
             'comment': f.comment, 'createdAtMs': f.created_at_ms}
+
+
+def csat_view(s: CsatSurvey) -> dict:
+    answered = s.score is not None
+    return {'sessionId': s.session_id, 'scopeId': s.scope_id, 'score': s.score, 'comment': s.comment,
+            'invitedAtMs': s.invited_at_ms, 'submittedAtMs': s.submitted_at_ms,
+            'answered': answered, 'satisfied': answered and s.score >= 4}
 
 
 def order_view(o: Order) -> dict:

@@ -100,3 +100,14 @@ class MessageFeedback(Base):
     type: Mapped[str] = mapped_column(String(10))
     comment: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class CsatSurvey(Base):
+    """会话级满意度调查；每个会话只有一条记录，重复邀请不重置已有评分。"""
+    __tablename__ = 'csat_survey'
+    session_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    scope_id: Mapped[str] = mapped_column(String(40), default='default')
+    score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    invited_at_ms: Mapped[int] = mapped_column(BigInteger)
+    submitted_at_ms: Mapped[int] = mapped_column(BigInteger, default=0)
