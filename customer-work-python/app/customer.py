@@ -1,3 +1,4 @@
+import logging
 import time
 from uuid import uuid4
 
@@ -8,13 +9,14 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import attachments, connections
+from . import attachments, avatars, connections
 from .db import get_db
 from .models import CsatSurvey, MemoryConsent, Message, MessageFeedback, Order, Ticket, TicketEvent, User
 from .memory import memory_store
 from .presentation import csat_view, event_view, feedback_view, message_view, order_view, ticket_view
 from .security import current_user, issue_token, passwords
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix='/api/customer')
 ACTIVE = ('AI_SERVING', 'WAITING_AGENT', 'PROCESSING', 'ON_HOLD', 'WAITING_CONFIRM')
 
@@ -98,7 +100,38 @@ def login(data: Login, db: Session = Depends(get_db)):
 
 @router.get('/auth/me')
 def me(user: User = Depends(current_user)):
-    return {'userId': user.id, 'username': user.username, 'nickname': user.nickname, 'phone': user.phone, 'avatarUrl': None}
+    return {'userId': user.id, 'username': user.username, 'nickname': user.nickname, 'phone': user.phone, 'avatarUrl': user.avatar_url}
+
+
+@router.post('/auth/avatar')
+async def upload_avatar(file: UploadFile = File(...), user: User = Depends(current_user),
+                       db: Session = Depends(get_db)):
+    try:
+        extension = avatars.validate_file_name(file.filename or '')
+    except avatars.AvatarValidationError as error:
+        raise HTTPException(error.status_code, str(error)) from None
+    try:
+        data = await file.read(avatars.MAX_AVATAR_SIZE_BYTES + 1)
+    except Exception:
+        logger.exception('avatar read failed, user_id=%s', user.id)
+        raise HTTPException(500, '头像保存失败') from None
+    try:
+        storage_path, avatar_url = avatars.store_avatar(data, extension)
+    except avatars.AvatarValidationError as error:
+        raise HTTPException(error.status_code, str(error)) from None
+    except Exception:
+        logger.exception('avatar disk store failed, user_id=%s', user.id)
+        raise HTTPException(500, '头像保存失败') from None
+
+    user.avatar_url = avatar_url
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        avatars.delete_avatar(storage_path)
+        logger.exception('avatar metadata persist failed, user_id=%s', user.id)
+        raise HTTPException(500, '头像保存失败') from None
+    return {'avatarUrl': avatar_url}
 
 
 @router.post('/auth/revoke-sessions')

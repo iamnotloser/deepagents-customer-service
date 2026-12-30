@@ -19,6 +19,9 @@ class Settings:
     attachment_dir: str = os.getenv(
         'ATTACHMENT_DIR', str(Path(__file__).resolve().parent.parent / 'uploads' / 'attachments')
     )
+    avatar_dir: str = os.getenv(
+        'AVATAR_DIR', str(Path(__file__).resolve().parent.parent / 'uploads' / 'avatars')
+    )
 
 
 settings = Settings()

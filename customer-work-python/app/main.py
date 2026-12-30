@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pathlib import Path
 from sqlalchemy import text
 
-from . import customer, socket, support
+from . import avatars, customer, socket, support
 from .config import settings
 from .db import engine
 
@@ -36,6 +36,20 @@ app = FastAPI(title='Customer Work Python', lifespan=lifespan)
 app.include_router(customer.router)
 app.include_router(socket.router)
 app.include_router(support.router)
+
+
+@app.get('/api/avatars/{key:path}', include_in_schema=False)
+def avatar_resource(key: str):
+    try:
+        path = avatars.resolve_avatar_path(key)
+    except avatars.AvatarValidationError as error:
+        raise HTTPException(error.status_code, str(error)) from None
+    if path is None:
+        raise HTTPException(404, '头像不存在')
+    return FileResponse(
+        path, media_type=avatars.content_type(path),
+        headers={'Cache-Control': 'public, max-age=604800'},
+    )
 
 
 @app.get('/support', include_in_schema=False)

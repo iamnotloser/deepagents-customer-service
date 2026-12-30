@@ -11,6 +11,7 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(256))
     nickname: Mapped[str] = mapped_column(String(80))
     phone: Mapped[str] = mapped_column(String(32), default='')
+    avatar_url: Mapped[str | None] = mapped_column(String(255), nullable=True)
     session_epoch: Mapped[int] = mapped_column(Integer, default=0)
 
 

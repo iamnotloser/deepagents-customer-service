@@ -1,5 +1,6 @@
 import os
 import asyncio
+import re
 import tempfile
 import threading
 from pathlib import Path
@@ -10,14 +11,16 @@ os.environ['JWT_SECRET'] = 'test-only-secret-for-isolated-test-process-123456789
 os.environ['SUPPORT_TOKEN'] = 'test-support-token-with-at-least-32-characters'
 TEST_ATTACHMENT_DIR = Path(tempfile.gettempdir()) / f'customer-work-test-attachments-{uuid4().hex}'
 os.environ['ATTACHMENT_DIR'] = TEST_ATTACHMENT_DIR.as_posix()
+TEST_AVATAR_DIR = Path(tempfile.gettempdir()) / f'customer-work-test-avatars-{uuid4().hex}'
+os.environ['AVATAR_DIR'] = TEST_AVATAR_DIR.as_posix()
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app import agent, attachments
+from app import agent, attachments, avatars
 from app.db import Base, SessionLocal, engine
 from app.main import app
-from app.models import ChatAttachment
+from app.models import ChatAttachment, User
 
 
 @pytest.fixture
@@ -652,3 +655,91 @@ def test_attachment_upload_parse_failure_and_truncation(client):
         record = db.get(ChatAttachment, result['id'])
         assert record is not None
         assert record.parsed_text == result['content']
+
+def test_avatar_upload_updates_profile_and_is_publicly_served(client):
+    owner = signup(client, 'avatar-owner')
+    other = signup(client, 'avatar-other')
+    path = '/api/customer/auth/avatar'
+    payload = b'\x89PNG\r\n\x1a\navatar-payload'
+
+    assert client.get('/api/customer/auth/me', headers=headers(owner)).json()['avatarUrl'] is None
+    assert client.post(path, files={'file': ('avatar.png', payload, 'image/png')}).status_code == 401
+
+    uploaded = client.post(
+        path, headers=headers(owner),
+        files={'file': ('../../avatar.PNG', payload, 'image/png')},
+    )
+    assert uploaded.status_code == 200
+    url = uploaded.json()['avatarUrl']
+    assert re.fullmatch(r'/api/avatars/\d{6}/[0-9a-f]{32}\.png', url)
+    assert re.fullmatch(r'[0-9a-f]{32}\.png', url.rsplit('/', 1)[-1])
+
+    with SessionLocal() as db:
+        owner_row = db.get(User, owner['userId'])
+        assert owner_row is not None
+        assert owner_row.avatar_url == url
+        assert db.get(User, other['userId']).avatar_url is None
+
+    me = client.get('/api/customer/auth/me', headers=headers(owner))
+    assert me.status_code == 200
+    assert me.json()['avatarUrl'] == url
+
+    key = url.removeprefix('/api/avatars/')
+    assert (TEST_AVATAR_DIR / key).read_bytes() == payload
+    served = client.get(url)
+    assert served.status_code == 200
+    assert served.content == payload
+    assert served.headers['content-type'].startswith('image/png')
+    assert served.headers['cache-control'] == 'public, max-age=604800'
+
+    other_upload = client.post(
+        path, headers=headers(other),
+        files={'file': ('other.gif', b'GIF89a-other', 'image/gif')},
+    )
+    assert other_upload.status_code == 200
+    assert client.get('/api/customer/auth/me', headers=headers(owner)).json()['avatarUrl'] == url
+    assert client.get('/api/customer/auth/me', headers=headers(other)).json()['avatarUrl'] == other_upload.json()['avatarUrl']
+
+
+def test_avatar_upload_rejects_invalid_files_without_storing(client, monkeypatch):
+    user = signup(client, 'avatar-validation')
+    path = '/api/customer/auth/avatar'
+    before = {item for item in TEST_AVATAR_DIR.rglob('*') if item.is_file()} if TEST_AVATAR_DIR.exists() else set()
+
+    missing_extension = client.post(
+        path, headers=headers(user), files={'file': ('avatar', b'x', 'image/png')},
+    )
+    assert missing_extension.status_code == 400
+    assert missing_extension.json()['message'] == '文件名缺少扩展名'
+
+    unsupported = client.post(
+        path, headers=headers(user), files={'file': ('avatar.bmp', b'x', 'image/bmp')},
+    )
+    assert unsupported.status_code == 400
+    assert unsupported.json()['message'] == '仅支持 png/jpg/jpeg/gif 格式头像'
+
+    empty = client.post(
+        path, headers=headers(user), files={'file': ('empty.png', b'', 'image/png')},
+    )
+    assert empty.status_code == 400
+    assert empty.json()['message'] == '头像文件为空'
+
+    monkeypatch.setattr(avatars, 'MAX_AVATAR_SIZE_BYTES', 4)
+    oversized = client.post(
+        path, headers=headers(user), files={'file': ('big.jpg', b'12345', 'image/jpeg')},
+    )
+    assert oversized.status_code == 413
+    assert oversized.json()['message'] == '头像文件超过大小限制（4 bytes）'
+
+    after = {item for item in TEST_AVATAR_DIR.rglob('*') if item.is_file()} if TEST_AVATAR_DIR.exists() else set()
+    assert after == before
+    with SessionLocal() as db:
+        assert db.get(User, user['userId']).avatar_url is None
+
+
+def test_avatar_resource_rejects_traversal_and_missing_files(client):
+    assert client.get('/api/avatars/not-an-image').status_code == 400
+    assert client.get('/api/avatars/209901/' + '0' * 32 + '.png').status_code == 404
+    for unsafe in ('../escape.png', '..\\escape.png', '/absolute.png'):
+        with pytest.raises(avatars.AvatarValidationError):
+            avatars.resolve_avatar_path(unsafe)
