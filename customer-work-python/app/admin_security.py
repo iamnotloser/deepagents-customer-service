@@ -18,7 +18,7 @@ ROLE_PERMISSIONS = {
                         'user-ticket:transfer', 'user-ticket:resolve', 'user-ticket:close',
                         'after-sales:view', 'after-sales:approve', 'after-sales:handle', 'user-order:view', 'user-order:edit', 'csat:view',
                         'agent-call-stats:view', 'agent-call-stats:delete', 'operation-log:view', 'ai-audit:view',
-                        'business-outcome:view'}),
+                        'business-outcome:view', 'semantic-cache:view', 'semantic-cache:evict'}),
     'AGENT': frozenset({'ticket:read', 'ticket:write', 'refund:read', 'user-ticket:view',
                         'user-ticket:claim', 'user-ticket:reply', 'user-ticket:edit',
                         'user-ticket:transfer', 'user-ticket:resolve', 'after-sales:view', 'user-order:view'}),

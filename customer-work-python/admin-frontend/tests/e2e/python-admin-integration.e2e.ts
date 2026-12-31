@@ -199,6 +199,9 @@ test('原运营后台与隔离 Python 后端完成登录、接单和回复', asy
     await expect(page.getByText('自动解决代理率', { exact: true })).toBeVisible()
     await expect(page.locator('.outcome-board')).toContainText('S-call')
     await expect(page.locator('.outcome-board')).toContainText('UNAVAILABLE')
+    await page.goto('/ops/semantic-cache')
+    await expect(page.getByText('联调缓存问题', { exact: true })).toBeVisible()
+    await expect(page.getByText('联调缓存答案', { exact: true })).toBeVisible()
   } finally {
     backend.kill()
     await new Promise<void>((done) => {

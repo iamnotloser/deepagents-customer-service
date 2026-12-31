@@ -135,7 +135,8 @@ def menu_routes(account: AdminAccount = Depends(current_admin)):
         groups.append({'id': 130, 'name': '客服运营', 'path': None, 'icon': 'Service',
                        'iconType': 'library', 'permCode': 'ticket', 'sort': 1, 'agentCode': None,
                        'capabilities': None, 'dynamic': False, 'children': children})
-    if any(permission in permissions for permission in ('agent-call-stats:view', 'operation-log:view', 'ai-audit:view')):
+    if any(permission in permissions for permission in ('agent-call-stats:view', 'operation-log:view',
+                                                        'ai-audit:view', 'semantic-cache:view')):
         children = []
         if 'agent-call-stats:view' in permissions:
             children.append({'id': 141, 'name': '调用统计', 'path': '/system/agent-call-stats', 'icon': 'DataAnalysis',
@@ -148,6 +149,10 @@ def menu_routes(account: AdminAccount = Depends(current_admin)):
         if 'ai-audit:view' in permissions:
             children.append({'id': 143, 'name': 'AI 审计', 'path': '/system/ai-audit', 'icon': 'View',
                              'iconType': 'library', 'permCode': 'ai-audit', 'sort': 3, 'agentCode': None,
+                             'capabilities': None, 'dynamic': False, 'children': []})
+        if 'semantic-cache:view' in permissions:
+            children.append({'id': 144, 'name': '语义缓存', 'path': '/ops/semantic-cache', 'icon': 'Coin',
+                             'iconType': 'library', 'permCode': 'semantic-cache', 'sort': 4, 'agentCode': None,
                              'capabilities': None, 'dynamic': False, 'children': []})
         groups.append({'id': 140, 'name': '系统', 'path': None, 'icon': 'Setting',
                        'iconType': 'library', 'permCode': 'system', 'sort': 2, 'agentCode': None,

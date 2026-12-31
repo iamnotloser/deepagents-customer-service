@@ -24,7 +24,7 @@ from app import admin, admin_after_sales, admin_security, agent, attachments, av
 from app.admin_captcha import CaptchaStore
 from app.db import Base, SessionLocal, engine
 from app.main import app
-from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, ChatAttachment, CsatSurvey, InvoiceRequest, Message, ModelCallObservation, Order, OrderActionAudit, SlotFillingProgress, TicketEvent, User
+from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, ChatAttachment, CsatSurvey, InvoiceRequest, Message, ModelCallObservation, Order, OrderActionAudit, SemanticCacheEntry, SlotFillingProgress, TicketEvent, User
 from app.security import passwords, user_from_token
 from scripts import bootstrap_admin
 
@@ -2340,6 +2340,84 @@ def test_admin_business_outcome_summarizes_sessions_and_missing_cost(client):
     assert any(child['path'] == '/ops/business-outcome' for group in menu for child in group['children'])
     menu = client.get('/api/menu/routes', headers=agent_auth).json()['data']
     assert all(child['path'] != '/ops/business-outcome' for group in menu for child in group['children'])
+
+
+def test_semantic_cache_is_disabled_by_default_and_skips_personal_questions(client, monkeypatch):
+    from types import SimpleNamespace
+    from sqlalchemy import func, select
+    from app import semantic_cache
+
+    assert semantic_cache.enabled() is False
+    assert asyncio.run(semantic_cache.lookup('如何申请退货')) is None
+    asyncio.run(semantic_cache.store('如何申请退货', '可以在订单页申请退货'))
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count()).select_from(SemanticCacheEntry)) == 0
+
+    vectors = {'如何申请退货': [1.0, 0.0], '怎么申请退货呢': [0.99, 0.14], '门店地址在哪': [0.0, 1.0]}
+
+    async def fake_embed(text):
+        return vectors[text]
+
+    monkeypatch.setattr(semantic_cache, 'settings', SimpleNamespace(
+        semantic_cache_enabled=True, embedding_model='test-embedding',
+        model_base_url='https://example.invalid/v1', model_api_key='test-key',
+        semantic_cache_threshold=0.9, semantic_cache_ttl_days=7))
+    monkeypatch.setattr(semantic_cache, 'embed', fake_embed)
+    assert semantic_cache.enabled() is True
+    assert semantic_cache.eligible('门店地址在哪') is True
+    assert semantic_cache.eligible('订单 123456789 退款') is False
+    assert semantic_cache.eligible('怎么申请退货呢', '退款单号 123456789') is False
+
+    asyncio.run(semantic_cache.store('如何申请退货', '可以在订单页申请退货'))
+    assert asyncio.run(semantic_cache.lookup('怎么申请退货呢')) == '可以在订单页申请退货'
+    assert asyncio.run(semantic_cache.lookup('门店地址在哪')) is None
+    assert asyncio.run(semantic_cache.lookup('订单 123456789 退款')) is None
+    asyncio.run(semantic_cache.store('订单 123456789 退款', '已提交'))
+    with SessionLocal() as db:
+        entries = db.scalars(select(SemanticCacheEntry)).all()
+        assert [(entry.question, entry.hit_count) for entry in entries] == [('如何申请退货', 1)]
+        assert entries[0].last_hit_at_ms > 0
+
+
+def test_admin_semantic_cache_board_scopes_and_eviction(client):
+    with SessionLocal() as db:
+        db.add_all([
+            SemanticCacheEntry(scope_id='default', intent='consult', question='如何申请退货',
+                               answer='可以在订单页申请退货', embedding='[1.0, 0.0]', model_name='test-embedding',
+                               hit_count=3, created_at_ms=1000, last_hit_at_ms=2000, expires_at_ms=9000),
+            SemanticCacheEntry(scope_id='default', intent='consult', question='门店地址在哪',
+                               answer='在官网站点查询', embedding='[0.0, 1.0]', model_name='test-embedding',
+                               hit_count=0, created_at_ms=1100, last_hit_at_ms=0, expires_at_ms=9000),
+            AdminAccount(id='ADM-cache', username='cache-admin', password_hash='unused', nickname='主管',
+                         role='ADMIN', enabled=True, session_epoch=0),
+            AdminAccount(id='AGENT-cache', username='cache-agent', password_hash='unused', nickname='坐席',
+                         role='AGENT', enabled=True, session_epoch=0),
+        ])
+        db.commit()
+        admin_auth = {'Authorization': admin_security.issue_admin_token(db.get(AdminAccount, 'ADM-cache'))}
+        agent_auth = {'Authorization': admin_security.issue_admin_token(db.get(AdminAccount, 'AGENT-cache'))}
+
+    assert client.get('/api/ops/semantic-cache/scopes').status_code == 401
+    assert client.get('/api/ops/semantic-cache/scopes', headers=agent_auth).status_code == 403
+    scopes = client.get('/api/ops/semantic-cache/scopes', headers=admin_auth).json()['data']
+    assert scopes == [{'scopeId': 'default', 'entries': 2}]
+    rows = client.get('/api/ops/semantic-cache/list', headers=admin_auth,
+                      params={'scopeId': 'default'}).json()['data']
+    assert [row['question'] for row in rows] == ['如何申请退货', '门店地址在哪']
+    assert rows[0]['hitCount'] == 3 and rows[0]['questionVector'] is None
+    assert client.get('/api/ops/semantic-cache/list', headers=admin_auth,
+                      params={'scopeId': 'missing'}).json()['data'] == []
+    entry_id = rows[1]['id']
+    assert client.delete(f'/api/ops/semantic-cache/{entry_id}', headers=agent_auth).status_code == 403
+    assert client.delete(f'/api/ops/semantic-cache/{entry_id}', headers=admin_auth).json()['data'] is True
+    assert client.delete(f'/api/ops/semantic-cache/{entry_id}', headers=admin_auth).json()['data'] is False
+    assert client.delete('/api/ops/semantic-cache/scope/default', headers=admin_auth).json()['data'] == 1
+    assert client.get('/api/ops/semantic-cache/scopes', headers=admin_auth).json()['data'] == []
+
+    menu = client.get('/api/menu/routes', headers=admin_auth).json()['data']
+    assert any(child['path'] == '/ops/semantic-cache' for group in menu for child in group['children'])
+    menu = client.get('/api/menu/routes', headers=agent_auth).json()['data']
+    assert all(child['path'] != '/ops/semantic-cache' for group in menu for child in group['children'])
 
 
 def test_agent_application_tools_bind_user_message_order_and_are_idempotent(client):

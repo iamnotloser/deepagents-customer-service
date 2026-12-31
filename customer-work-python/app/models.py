@@ -233,3 +233,19 @@ class InvoiceRequest(Base):
     handle_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at_ms: Mapped[int] = mapped_column(BigInteger)
     handled_at_ms: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class SemanticCacheEntry(Base):
+    """通用问答的语义缓存；向量以 JSON 文本保存，相似度在应用层计算。"""
+    __tablename__ = 'semantic_cache_entries'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scope_id: Mapped[str] = mapped_column(String(40), index=True, default='default')
+    intent: Mapped[str] = mapped_column(String(32), default='consult')
+    question: Mapped[str] = mapped_column(String(500), index=True)
+    answer: Mapped[str] = mapped_column(Text)
+    embedding: Mapped[str] = mapped_column(Text)
+    model_name: Mapped[str] = mapped_column(String(128))
+    hit_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+    last_hit_at_ms: Mapped[int] = mapped_column(BigInteger, default=0)
+    expires_at_ms: Mapped[int] = mapped_column(BigInteger, index=True)
