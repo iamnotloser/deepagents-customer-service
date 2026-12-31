@@ -161,7 +161,7 @@ async def user_socket(ws: WebSocket):
                     'citations': [], 'taskPlan': []}})
                 continue
             try:
-                reply = await asyncio.wait_for(agent.answer(user_id, history), timeout=90)
+                reply = await asyncio.wait_for(agent.answer(user_id, history, session_id, saved.message_id, token), timeout=90)
                 with SessionLocal() as db:
                     # A user may request a human while a model call is in flight.
                     current_ticket = db.scalar(select(Ticket).where(Ticket.id == ticket_id).with_for_update())

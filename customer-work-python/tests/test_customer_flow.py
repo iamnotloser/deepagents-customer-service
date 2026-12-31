@@ -36,7 +36,7 @@ def client(monkeypatch):
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
 
-    async def fake_answer(user_id, history):
+    async def fake_answer(user_id, history, *_context):
         assert user_id
         return '这是测试回复'
 
@@ -2049,3 +2049,71 @@ def test_admin_csat_dashboard_requires_permission_and_limits_local_scope(client)
     assert any(item['path'] == '/ops/csat' for item in menu[0]['children'])
     menu = client.get('/api/menu/routes', headers=agent_auth).json()['data']
     assert all(item['path'] != '/ops/csat' for item in menu[0]['children'])
+
+
+def test_agent_application_tools_bind_user_message_order_and_are_idempotent(client):
+    import json
+    from sqlalchemy import func, select
+    from app.agent_tools import customer_application_tools
+    owner = signup(client, 'agent-application-owner')
+    other = signup(client, 'agent-application-other')
+    own_order = client.get('/api/customer/user/orders', headers=headers(owner)).json()[0]['orderId']
+    other_order = client.get('/api/customer/user/orders', headers=headers(other)).json()[0]['orderId']
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    with SessionLocal() as db:
+        db.add(Message(message_id='MSG-agent-application', session_id=session['sessionId'], ticket_id=session['ticketId'],
+                       sender_type='USER', sender_id=owner['userId'], content='请申请发票和退货', created_at_ms=10))
+        db.commit()
+    tools = {item.name: item for item in customer_application_tools(owner['userId'], session['sessionId'],
+                                                                    'MSG-agent-application', owner['token'])}
+    invoice = tools['request_invoice']
+    result = json.loads(invoice.invoke({'order_id': own_order, 'invoice_title': '测试公司'}))
+    assert result['status'] == 'PENDING' and result['type'] == 'INVOICE'
+    assert json.loads(invoice.invoke({'order_id': own_order, 'invoice_title': '测试公司'})) == result
+    assert 'error' in json.loads(invoice.invoke({'order_id': own_order, 'invoice_title': '另一抬头'}))
+    assert 'error' in json.loads(invoice.invoke({'order_id': other_order, 'invoice_title': '测试公司'}))
+    returned = json.loads(tools['request_return'].invoke({'order_id': own_order, 'reason': '需要退货'}))
+    assert returned['type'] == 'RETURN' and returned['status'] == 'PENDING'
+    assert json.loads(tools['request_return'].invoke({'order_id': own_order, 'reason': '需要退货'})) == returned
+    exchanged = json.loads(tools['request_exchange'].invoke({'order_id': own_order, 'reason': '尺码不合适', 'new_spec': '大号'}))
+    assert exchanged['type'] == 'EXCHANGE' and exchanged['status'] == 'PENDING'
+    forged = customer_application_tools(owner['userId'], session['sessionId'], 'missing-message', owner['token'])[0]
+    assert 'error' in json.loads(forged.invoke({'order_id': own_order, 'invoice_title': '测试公司'}))
+    with SessionLocal() as db:
+        db.add(Message(message_id='MSG-agent-later', session_id=session['sessionId'], ticket_id=session['ticketId'],
+                       sender_type='USER', sender_id=owner['userId'], content='我改变主意了', created_at_ms=11))
+        db.commit()
+    assert 'error' in json.loads(invoice.invoke({'order_id': own_order, 'invoice_title': '测试公司'}))
+    assert client.post(f"/api/customer/user/tickets/{session['ticketId']}/handoff", headers=headers(owner), json={}).status_code == 200
+    assert 'error' in json.loads(invoice.invoke({'order_id': own_order, 'invoice_title': '测试公司'}))
+    assert client.post('/api/customer/auth/revoke-sessions', headers=headers(owner)).status_code == 200
+    assert '登录已失效' in invoice.invoke({'order_id': own_order, 'invoice_title': '测试公司'})
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count()).select_from(InvoiceRequest)) == 1
+        assert db.scalar(select(func.count()).select_from(AfterSalesRequest)) == 2
+
+
+def test_chat_agent_can_register_invoice_using_trusted_socket_context(client, monkeypatch):
+    import json
+    from types import SimpleNamespace
+    owner = signup(client, 'agent-invoice-chat')
+    order_id = client.get('/api/customer/user/orders', headers=headers(owner)).json()[0]['orderId']
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    captured = {}
+    monkeypatch.setattr(agent, 'answer', ORIGINAL_AGENT_ANSWER)
+    monkeypatch.setattr(agent, 'settings', SimpleNamespace(model_base_url='https://example.invalid/v1',
+                                                            model='test-model', model_api_key='test-only-key'))
+    monkeypatch.setattr(agent, 'ChatOpenAI', lambda **kwargs: object())
+    class FakeAgent:
+        async def ainvoke(self, data, config):
+            invoice = next(item for item in captured['tools'] if item.name == 'request_invoice')
+            captured['result'] = json.loads(invoice.invoke({'order_id': order_id, 'invoice_title': '聊天申请抬头'}))
+            return {'messages': [SimpleNamespace(type='ai', tool_calls=[], text='发票申请已登记，等待处理。')]}
+    def fake_create(**kwargs):
+        captured['tools'] = kwargs['tools']
+        return FakeAgent()
+    monkeypatch.setattr(agent, 'create_deep_agent', fake_create)
+    _, bot_id = chat_exchange(client, owner, session['sessionId'], 'agent-invoice-msg', f'请为订单 {order_id} 申请发票，抬头聊天申请抬头')
+    assert bot_id and captured['result']['status'] == 'PENDING'
+    records = client.get(f'/api/customer/user/orders/{order_id}/invoices', headers=headers(owner)).json()
+    assert len(records) == 1 and records[0]['invoiceTitle'] == '聊天申请抬头'
