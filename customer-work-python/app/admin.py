@@ -36,6 +36,14 @@ def current_admin(authorization: str = Header(default=''), db: Session = Depends
     return admin_from_token(db, token)
 
 
+def require_permission(permission: str, message: str):
+    def check(account: AdminAccount = Depends(current_admin)) -> AdminAccount:
+        if permission not in ROLE_PERMISSIONS.get(account.role, ()):
+            raise HTTPException(403, message)
+        return account
+    return check
+
+
 class TrackPoint(BaseModel):
     x: int
     y: int
@@ -123,13 +131,19 @@ def menu_routes(account: AdminAccount = Depends(current_admin)):
         groups.append({'id': 130, 'name': '客服运营', 'path': None, 'icon': 'Service',
                        'iconType': 'library', 'permCode': 'ticket', 'sort': 1, 'agentCode': None,
                        'capabilities': None, 'dynamic': False, 'children': children})
-    if 'agent-call-stats:view' in permissions:
+    if 'agent-call-stats:view' in permissions or 'operation-log:view' in permissions:
+        children = []
+        if 'agent-call-stats:view' in permissions:
+            children.append({'id': 141, 'name': '调用统计', 'path': '/system/agent-call-stats', 'icon': 'DataAnalysis',
+                             'iconType': 'library', 'permCode': 'agent-call-stats', 'sort': 1, 'agentCode': None,
+                             'capabilities': None, 'dynamic': False, 'children': []})
+        if 'operation-log:view' in permissions:
+            children.append({'id': 142, 'name': '操作日志', 'path': '/system/log', 'icon': 'Document',
+                             'iconType': 'library', 'permCode': 'operation-log', 'sort': 2, 'agentCode': None,
+                             'capabilities': None, 'dynamic': False, 'children': []})
         groups.append({'id': 140, 'name': '系统', 'path': None, 'icon': 'Setting',
                        'iconType': 'library', 'permCode': 'system', 'sort': 2, 'agentCode': None,
-                       'capabilities': None, 'dynamic': False, 'children': [
-                           {'id': 141, 'name': '调用统计', 'path': '/system/agent-call-stats', 'icon': 'DataAnalysis',
-                            'iconType': 'library', 'permCode': 'agent-call-stats', 'sort': 1, 'agentCode': None,
-                            'capabilities': None, 'dynamic': False, 'children': []}]})
+                       'capabilities': None, 'dynamic': False, 'children': children})
     return result(groups)
 
 

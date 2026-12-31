@@ -24,7 +24,7 @@ from app import admin, admin_after_sales, admin_security, agent, attachments, av
 from app.admin_captcha import CaptchaStore
 from app.db import Base, SessionLocal, engine
 from app.main import app
-from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, ChatAttachment, CsatSurvey, InvoiceRequest, Message, ModelCallObservation, Order, OrderActionAudit, SlotFillingProgress, User
+from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, ChatAttachment, CsatSurvey, InvoiceRequest, Message, ModelCallObservation, Order, OrderActionAudit, SlotFillingProgress, TicketEvent, User
 from app.security import passwords, user_from_token
 from scripts import bootstrap_admin
 
@@ -2148,6 +2148,65 @@ def test_admin_call_stats_exposes_only_recorded_model_invocations(client):
     assert any(child['path'] == '/system/agent-call-stats' for group in menu for child in group['children'])
     menu = client.get('/api/menu/routes', headers=agent_auth).json()['data']
     assert all(child['path'] != '/system/agent-call-stats' for group in menu for child in group['children'])
+
+
+def test_admin_operation_log_aggregates_audited_admin_actions(client):
+    owner = signup(client, 'operation-log-customer')
+    order_id = client.get('/api/customer/user/orders', headers=headers(owner)).json()[0]['orderId']
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    with SessionLocal() as db:
+        db.add_all([
+            OrderActionAudit(order_id=order_id, admin_id='ADM-log', action='MODIFY_ADDRESS', note=None,
+                             created_at_ms=3000),
+            TicketEvent(ticket_id=session['ticketId'], event_type='CLAIM', from_status='WAITING_AGENT',
+                        to_status='PROCESSING', actor_type='AGENT', actor_id='ADM-log', created_at_ms=2000),
+            TicketEvent(ticket_id=session['ticketId'], event_type='REQUEST_HANDOFF', from_status='AI_SERVING',
+                        to_status='WAITING_AGENT', actor_type='USER', actor_id=owner['userId'], created_at_ms=2500),
+            ApprovalRequest(id='AP-LOG', type='REFUND', session_id=session['sessionId'], order_id=order_id,
+                            status='APPROVED', operator='ADM-log', created_at_ms=1000, decided_at_ms=4000,
+                            execution_status='NOT_APPLICABLE', execution_attempts=0),
+            AfterSalesRequest(refund_no='RF-LOG', order_id=order_id, type='RETURN', status='COMPLETED',
+                              operator='ADM-log', created_at_ms=1100, handled_at_ms=3500),
+            InvoiceRequest(order_id=order_id, status='ISSUED', operator='ADM-log', created_at_ms=500,
+                           handled_at_ms=3600),
+            AdminAccount(id='ADM-log', username='log-admin', password_hash='unused', nickname='主管', role='ADMIN',
+                         enabled=True, session_epoch=0),
+            AdminAccount(id='AGENT-log', username='log-agent', password_hash='unused', nickname='坐席', role='AGENT',
+                         enabled=True, session_epoch=0),
+        ])
+        db.commit()
+        admin_auth = {'Authorization': admin_security.issue_admin_token(db.get(AdminAccount, 'ADM-log'))}
+        agent_auth = {'Authorization': admin_security.issue_admin_token(db.get(AdminAccount, 'AGENT-log'))}
+
+    assert client.get('/api/system/log').status_code == 401
+    assert client.get('/api/system/log', headers=agent_auth).status_code == 403
+    page = client.get('/api/system/log', headers=admin_auth,
+                      params={'pageNum': 1, 'pageSize': 10}).json()['data']
+    assert page['total'] == 5 and page['pageNum'] == 1 and page['pageSize'] == 10
+    assert [row['eventId'] for row in page['list']] == [
+        'APPROVAL-AP-LOG', 'INVOICE-1', 'AFTER-SALES-RF-LOG', 'ORDER-1', 'TICKET-2']
+    first = page['list'][0]
+    assert first['username'] == 'log-admin' and first['operation'] == '退款审批通过'
+    assert first['target'] == order_id and first['result'] == 1 and first['method'] == 'POST'
+    assert first['auditStatus'] == 'COMPLETED'
+    assert re.fullmatch(r'\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}', first['createTime'])
+    assert page['list'][1]['operation'] == '发票开具'
+    assert page['list'][2]['operation'] == '退货申请完成'
+    assert page['list'][3]['operation'] == '修改收货地址'
+    assert page['list'][4]['operation'] == '接单'
+    filtered = client.get('/api/system/log', headers=admin_auth,
+                          params={'keyword': 'log-admin'}).json()['data']
+    assert filtered['total'] == 5
+    assert client.get('/api/system/log', headers=admin_auth,
+                      params={'keyword': 'nobody'}).json()['data']['total'] == 0
+    second = client.get('/api/system/log', headers=admin_auth,
+                        params={'pageNum': 2, 'pageSize': 2}).json()['data']
+    assert [row['eventId'] for row in second['list']] == ['AFTER-SALES-RF-LOG', 'ORDER-1']
+
+    menu = client.get('/api/menu/routes', headers=admin_auth).json()['data']
+    assert any(child['path'] == '/system/log' for group in menu for child in group['children'])
+    menu = client.get('/api/menu/routes', headers=agent_auth).json()['data']
+    assert all(child['path'] != '/system/log' for group in menu for child in group['children'])
 
 
 def test_agent_application_tools_bind_user_message_order_and_are_idempotent(client):

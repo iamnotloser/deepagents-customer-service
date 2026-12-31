@@ -176,6 +176,16 @@ test('原运营后台与隔离 Python 后端完成登录、接单和回复', asy
     const customerInvoices = await (await fetch(invoicePath, { headers: customerHeaders })).json()
     expect(customerInvoices).toEqual(expect.arrayContaining([expect.objectContaining({ id: createdInvoice.id,
       status: 'ISSUED', invoiceNo: 'CUSTOMER-TEST-INVOICE' })]))
+    await page.goto('/system/log')
+    await expect(page.getByText('发票开具', { exact: true }).first()).toBeVisible()
+    await expect(page.getByText('退货申请通过', { exact: true }).first()).toBeVisible()
+    await expect(page.getByText('退款审批通过', { exact: true }).first()).toBeVisible()
+    await page.getByPlaceholder('按操作人搜索').fill('nobody')
+    await page.getByRole('button', { name: '搜索', exact: true }).click()
+    await expect(page.getByText('暂无操作日志')).toBeVisible()
+    await page.getByPlaceholder('按操作人搜索').fill('test-admin')
+    await page.getByRole('button', { name: '搜索', exact: true }).click()
+    await expect(page.getByText('发票开具', { exact: true }).first()).toBeVisible()
   } finally {
     backend.kill()
     await new Promise<void>((done) => {

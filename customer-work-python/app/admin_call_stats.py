@@ -5,8 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import false, func, select
 from sqlalchemy.orm import Session
 
-from .admin import current_admin, result
-from .admin_security import has_permission
+from .admin import require_permission, result
 from .db import get_db
 from .models import AdminAccount, Message, ModelCallObservation, Ticket, User
 
@@ -30,12 +29,8 @@ CAPTURE_WARNINGS = ['只记录一次模型调用的开始、结束、状态与�
                     '未配置模型价格，成本状态固定为 UNAVAILABLE']
 
 
-def require(permission: str):
-    def check(account: AdminAccount = Depends(current_admin)) -> AdminAccount:
-        if not has_permission(account, permission):
-            raise HTTPException(403, '没有调用统计权限')
-        return account
-    return check
+can_view = require_permission('agent-call-stats:view', '没有调用统计权限')
+can_delete = require_permission('agent-call-stats:delete', '没有调用统计权限')
 
 
 def to_text(ms: int | None) -> str:
@@ -157,7 +152,7 @@ def page(source: str = '', username: str = '', agentCode: str = '', sessionType:
          experimentArm: str = '', startTime: str = '', endTime: str = '',
          pageNum: int = Query(default=1, ge=1),
          pageSize: int = Query(default=20, ge=1, le=100),
-         _account: AdminAccount = Depends(require('agent-call-stats:view')),
+         _account: AdminAccount = Depends(can_view),
          db: Session = Depends(get_db)):
     items = conditions(validate(source, SOURCES, '调用来源'), agentCode,
                        validate(sessionType, SESSION_TYPES, '会话类型'), requestId, sessionId, traceId,
@@ -176,7 +171,7 @@ def page(source: str = '', username: str = '', agentCode: str = '', sessionType:
 def summary(source: str = '', username: str = '', agentCode: str = '', sessionType: str = '', requestId: str = '',
             sessionId: str = '', traceId: str = '', runtimeRevision: str = '', experimentId: int | None = None,
             experimentArm: str = '', startTime: str = '', endTime: str = '',
-            _account: AdminAccount = Depends(require('agent-call-stats:view')),
+            _account: AdminAccount = Depends(can_view),
             db: Session = Depends(get_db)):
     items = conditions(validate(source, SOURCES, '调用来源'), agentCode,
                        validate(sessionType, SESSION_TYPES, '会话类型'), requestId, sessionId, traceId,
@@ -202,7 +197,7 @@ def trend(source: str = '', username: str = '', agentCode: str = '', sessionType
           sessionId: str = '', traceId: str = '', runtimeRevision: str = '', experimentId: int | None = None,
           experimentArm: str = '', startTime: str = '', endTime: str = '',
           granularity: str = 'day',
-          _account: AdminAccount = Depends(require('agent-call-stats:view')),
+          _account: AdminAccount = Depends(can_view),
           db: Session = Depends(get_db)):
     bucket_format = '%Y-%m-%d' if validate(granularity, GRANULARITIES, '统计粒度', 'day') == 'day' else '%Y-%m-%d %H:00'
     items = conditions(validate(source, SOURCES, '调用来源'), agentCode,
@@ -233,7 +228,7 @@ def trend(source: str = '', username: str = '', agentCode: str = '', sessionType
 
 @router.get('/{callId}/replay-manifest')
 def replay_manifest(callId: str, source: str = '',
-                    _account: AdminAccount = Depends(require('agent-call-stats:view')),
+                    _account: AdminAccount = Depends(can_view),
                     db: Session = Depends(get_db)):
     observation = find_observation(db, callId, source)
     question, answer = message_texts(db, [observation])[observation.id]
@@ -252,7 +247,7 @@ def replay_manifest(callId: str, source: str = '',
 
 @router.get('/{callId}')
 def detail(callId: str, source: str = '',
-           _account: AdminAccount = Depends(require('agent-call-stats:view')),
+           _account: AdminAccount = Depends(can_view),
            db: Session = Depends(get_db)):
     observation = find_observation(db, callId, source)
     record = db.execute(scoped(Ticket.user_id, User.username,
@@ -264,8 +259,7 @@ def detail(callId: str, source: str = '',
 
 
 @router.delete('/{callId}')
-def remove(callId: str, source: str = '',
-           _account: AdminAccount = Depends(require('agent-call-stats:delete'))):
+def remove(callId: str, source: str = '', _account: AdminAccount = Depends(can_delete)):
     # 客服端记录是运行数据，后台只查不写；本版不存在后台来源的调用记录，因此没有可删除的行。
     if validate(source, SOURCES, '调用来源') != 'ADMIN':
         raise HTTPException(403, '客服端调用记录不可在后台删除')
