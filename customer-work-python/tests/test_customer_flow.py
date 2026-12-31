@@ -549,6 +549,44 @@ def test_support_messages_default_to_latest_and_page_older(client):
     assert client.get(path, headers=auth, params={'limit': 201}).status_code == 422
 
 
+def test_support_reply_receipt_and_idempotent_retry(client):
+    user = signup(client, 'support-reply-receipt')
+    session = client.post('/api/customer/user/sessions', headers=headers(user)).json()
+    ticket_id = session['ticketId']
+    path = f'/api/support/tickets/{ticket_id}'
+    auth = {'X-Support-Token': os.environ['SUPPORT_TOKEN']}
+    assert client.post(f'/api/customer/user/tickets/{ticket_id}/handoff', headers=headers(user), json={}).status_code == 200
+    assert client.post(path + '/claim', headers=auth).status_code == 200
+    receipt_path = path + '/receipts/reply-123'
+    assert client.get(receipt_path).status_code == 401
+    assert client.get(receipt_path, headers=auth).json() == {'clientMsgId': 'reply-123', 'message': None}
+    payload = {'clientMsgId': 'reply-123', 'content': '您好，请提供订单号'}
+    first = client.post(path + '/reply', headers=auth, json=payload)
+    assert first.status_code == 200
+    assert first.json()['clientMsgId'] == 'reply-123'
+    assert client.post(path + '/reply', headers=auth, json=payload).json() == first.json()
+    assert client.get(receipt_path, headers=auth).json()['message'] == first.json()
+    assert client.post(path + '/reply', headers=auth, json={'clientMsgId': 'reply-123', 'content': '不同内容'}).status_code == 409
+    assert client.post(path + '/reply', headers=auth, json={'clientMsgId': ' ', 'content': '内容'}).status_code == 400
+    assert client.post(path + '/resolve', headers=auth).status_code == 200
+    assert client.post(path + '/reply', headers=auth, json=payload).json() == first.json()
+    assert client.post(path + '/reply', headers=auth, json={'clientMsgId': 'reply-new', 'content': '新回复'}).status_code == 409
+    assert len(client.get(path + '/messages', headers=auth).json()) == 1
+
+
+def test_support_reply_rejects_user_message_identifier_collision(client):
+    user = signup(client, 'support-reply-collision')
+    session = client.post('/api/customer/user/sessions', headers=headers(user)).json()
+    chat_exchange(client, user, session['sessionId'], 'shared-message-id')
+    ticket_id = session['ticketId']
+    auth = {'X-Support-Token': os.environ['SUPPORT_TOKEN']}
+    assert client.post(f'/api/customer/user/tickets/{ticket_id}/handoff', headers=headers(user), json={}).status_code == 200
+    assert client.post(f'/api/support/tickets/{ticket_id}/claim', headers=auth).status_code == 200
+    path = f'/api/support/tickets/{ticket_id}'
+    assert client.get(path + '/receipts/shared-message-id', headers=auth).json()['message'] is None
+    assert client.post(path + '/reply', headers=auth, json={'clientMsgId': 'shared-message-id', 'content': '你好'}).status_code == 409
+
+
 def test_keyword_handoff_does_not_invoke_model(client, monkeypatch):
     user = signup(client, 'keyword-user')
     session = client.post('/api/customer/user/sessions', headers=headers(user)).json()

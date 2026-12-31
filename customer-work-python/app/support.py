@@ -4,6 +4,7 @@ from secrets import compare_digest
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import connections
@@ -23,6 +24,7 @@ def require_support(x_support_token: str = Header(default='')):
 
 class Reply(BaseModel):
     content: str = Field(min_length=1, max_length=10000)
+    clientMsgId: str | None = Field(default=None, min_length=1, max_length=80)
 
 
 class ApprovalDecision(BaseModel):
@@ -175,21 +177,53 @@ async def claim(ticket_id: str, db: Session = Depends(get_db)):
 @router.post('/tickets/{ticket_id}/reply', dependencies=[Depends(require_support)])
 async def reply(ticket_id: str, data: Reply, db: Session = Depends(get_db)):
     ticket = db.scalar(select(Ticket).where(Ticket.id == ticket_id).with_for_update())
-    if not ticket or ticket.status != 'PROCESSING':
-        raise HTTPException(409, '请先接单再回复')
+    if not ticket:
+        raise HTTPException(404, '工单不存在')
     content = data.content.strip()
     if not content:
         raise HTTPException(400, '回复不能为空')
+    if data.clientMsgId and not data.clientMsgId.strip():
+        raise HTTPException(400, '消息标识不能为空')
+    if data.clientMsgId:
+        saved = db.scalar(select(Message).where(Message.session_id == ticket.session_id,
+                                                Message.client_msg_id == data.clientMsgId))
+        if saved:
+            if saved.sender_type != 'AGENT' or saved.sender_id != 'local-support' or saved.content != content:
+                raise HTTPException(409, '消息标识已用于不同的消息')
+            return message_view(saved)
+    if ticket.status != 'PROCESSING' or ticket.assignee != 'local-support':
+        raise HTTPException(409, '请先接单再回复')
     message = Message(message_id=new_id('MSG'), session_id=ticket.session_id, ticket_id=ticket.id,
-                      sender_type='AGENT', sender_id='local-support', content=content, created_at_ms=now_ms())
+                      sender_type='AGENT', sender_id='local-support', content=content,
+                      client_msg_id=data.clientMsgId, created_at_ms=now_ms())
     db.add(message)
     ticket.updated_at_ms = message.created_at_ms
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if not data.clientMsgId:
+            raise
+        saved = db.scalar(select(Message).where(Message.session_id == ticket.session_id,
+                                                Message.client_msg_id == data.clientMsgId))
+        if saved and saved.sender_type == 'AGENT' and saved.sender_id == 'local-support' and saved.content == content:
+            return message_view(saved)
+        raise HTTPException(409, '消息标识已用于不同的消息') from None
     output = message_view(message)
     await connections.publish(ticket.user_id, {'type': 'chat', 'data': {'id': output['id'], 'messageId': output['messageId'],
         'sessionId': output['sessionId'], 'ticketId': output['ticketId'], 'senderType': 'AGENT',
         'senderId': 'local-support', 'content': output['content'], 'ts': output['createdAtMs']}})
     return output
+
+
+@router.get('/tickets/{ticket_id}/receipts/{client_id}', dependencies=[Depends(require_support)])
+def reply_receipt(ticket_id: str, client_id: str, db: Session = Depends(get_db)):
+    ticket = db.get(Ticket, ticket_id)
+    if not ticket:
+        raise HTTPException(404, '工单不存在')
+    message = db.scalar(select(Message).where(Message.ticket_id == ticket_id, Message.client_msg_id == client_id,
+                                              Message.sender_type == 'AGENT', Message.sender_id == 'local-support'))
+    return {'clientMsgId': client_id, 'message': message_view(message) if message else None}
 
 
 @router.post('/tickets/{ticket_id}/resolve', dependencies=[Depends(require_support)])
