@@ -476,6 +476,67 @@ def test_support_refund_approval_flow_and_conflicts(client):
     assert catalog['items'][0]['executionStatus'] == 'EXECUTE_FAILED'
 
 
+def test_admin_after_sales_approval_and_manual_recording(client):
+    owner = signup(client, 'admin-after-sales-customer')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    seed_order(owner['userId'], '20260615001')
+    submit_refund(client, session['sessionId'], '订单 20260615001 申请退款', owner)
+    approval_id = submit_refund(client, session['sessionId'], '质量问题', owner).json()['approvalId']
+    with SessionLocal() as db:
+        manager = AdminAccount(id='ADM-refund', username='refund-manager', password_hash=passwords.hash('long-password-123'),
+                               nickname='审批人', role='ADMIN', enabled=True, session_epoch=0)
+        agent = AdminAccount(id='ADM-read', username='refund-reader', password_hash=passwords.hash('long-password-456'),
+                             nickname='坐席', role='AGENT', enabled=True, session_epoch=0)
+        db.add_all([manager, agent])
+        db.commit()
+        manager_auth = {'Authorization': admin_security.issue_admin_token(manager)}
+        agent_auth = {'Authorization': admin_security.issue_admin_token(agent)}
+    root = '/api/ticket/after-sales'
+    path = f'{root}/approvals/{approval_id}'
+    assert client.get(root + '/approvals').status_code == 401
+    assert client.get(root + '/summary', headers=agent_auth).status_code == 503
+    assert client.get(root + '/requests', headers=agent_auth).status_code == 503
+    assert client.get(root + '/invoices', headers=agent_auth).status_code == 503
+    rows = client.get(root + '/approvals', headers=agent_auth, params={'status': 'PENDING'}).json()['data']
+    assert rows['total'] == 1 and rows['items'][0]['id'] == approval_id
+    assert client.post(path + '/approve', headers=agent_auth, json={}).status_code == 403
+    assert client.post(path + '/deny', headers=manager_auth, json={'note': ' '}).status_code == 400
+    approved = client.post(path + '/approve', headers=manager_auth, json={'note': '已核对'})
+    assert approved.status_code == 200
+    assert approved.json()['data']['operator'] == 'ADM-refund'
+    assert approved.json()['data']['executionStatus'] == 'EXECUTE_FAILED'
+    assert client.post(path + '/approve', headers=manager_auth, json={}).status_code == 409
+    assert client.post(path + '/confirm-execution', headers=agent_auth).status_code == 403
+    recorded = client.post(path + '/confirm-execution', headers=manager_auth)
+    assert recorded.status_code == 200 and recorded.json()['data']['executionStatus'] == 'EXECUTED'
+    assert recorded.json()['data']['executionAttempts'] == 2
+    assert client.post(path + '/confirm-execution', headers=manager_auth).status_code == 409
+    assert client.post(path + '/sync', headers=manager_auth).status_code == 200
+    user_view = client.get(f"/api/customer/user/sessions/{session['sessionId']}/refund-approvals", headers=headers(owner)).json()
+    assert user_view['items'][0]['executionStatus'] == 'EXECUTED'
+    with SessionLocal() as db:
+        assert db.get(Order, '20260615001').status == 'SHIPPED'
+        saved = db.get(ApprovalRequest, approval_id)
+        assert saved.executed_by == 'ADM-refund' and saved.executed_at_ms > 0 and saved.write_back_status == 'NONE'
+
+
+def test_admin_refuses_payment_record_when_linked_after_sales_is_unavailable(client):
+    with SessionLocal() as db:
+        manager = AdminAccount(id='ADM-link', username='refund-link', password_hash=passwords.hash('long-password-link'),
+                               nickname='审批人', role='ADMIN', enabled=True, session_epoch=0)
+        item = ApprovalRequest(id='AP-linked', type='REFUND', session_id='s-linked', order_id='order-linked',
+                               reason='test', status='APPROVED', created_at_ms=1, refund_no='RF-linked',
+                               execution_status='EXECUTE_FAILED', execution_attempts=1)
+        db.add_all([manager, item])
+        db.commit()
+        auth = {'Authorization': admin_security.issue_admin_token(manager)}
+    path = '/api/ticket/after-sales/approvals/AP-linked'
+    assert client.post(path + '/confirm-execution', headers=auth).status_code == 503
+    assert client.post(path + '/sync', headers=auth).status_code == 409
+    with SessionLocal() as db:
+        assert db.get(ApprovalRequest, 'AP-linked').execution_status == 'EXECUTE_FAILED'
+
+
 def test_support_refund_rejects_foreign_order_and_records_denial(client):
     owner = signup(client, 'approval-session-owner')
     outsider = signup(client, 'approval-order-owner')

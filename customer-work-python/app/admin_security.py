@@ -15,10 +15,11 @@ AGENT_WS_AUDIENCE = 'customer-work-agent-ws'
 ROLE_PERMISSIONS = {
     'ADMIN': frozenset({'admin:manage', 'ticket:read', 'ticket:write', 'refund:read', 'refund:decide',
                         'user-ticket:view', 'user-ticket:claim', 'user-ticket:reply', 'user-ticket:edit',
-                        'user-ticket:transfer', 'user-ticket:resolve', 'user-ticket:close'}),
+                        'user-ticket:transfer', 'user-ticket:resolve', 'user-ticket:close',
+                        'after-sales:view', 'after-sales:approve'}),
     'AGENT': frozenset({'ticket:read', 'ticket:write', 'refund:read', 'user-ticket:view',
                         'user-ticket:claim', 'user-ticket:reply', 'user-ticket:edit',
-                        'user-ticket:transfer', 'user-ticket:resolve'}),
+                        'user-ticket:transfer', 'user-ticket:resolve', 'after-sales:view'}),
 }
 _DUMMY_PASSWORD_HASH = passwords.hash('not-a-real-account-password')
 

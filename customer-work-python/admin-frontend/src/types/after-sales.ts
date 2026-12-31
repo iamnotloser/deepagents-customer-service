@@ -1,6 +1,6 @@
 // 售后处理台类型，与 admin-server /api/ticket/after-sales/** 契约对应。
 
-type TagType = '' | 'success' | 'warning' | 'danger' | 'info'
+type TagType = 'primary' | 'success' | 'warning' | 'danger' | 'info'
 
 export interface AfterSalesSummary {
   approvals: number
@@ -107,7 +107,7 @@ export const INVOICE_STATUS_LABELS: Record<InvoiceStatus, string> = {
 
 const STATUS_TAGS: Record<string, TagType> = {
   PENDING: 'warning',
-  APPROVED: '',
+  APPROVED: 'primary',
   DENIED: 'info',
   REJECTED: 'info',
   COMPLETED: 'success',

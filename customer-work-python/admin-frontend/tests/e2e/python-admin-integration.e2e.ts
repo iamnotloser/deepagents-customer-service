@@ -85,6 +85,18 @@ test('原运营后台与隔离 Python 后端完成登录、接单和回复', asy
     expect((await response.json()).data.content).toBe('您好，我来处理这个问题')
     await expect(page.getByText('您好，我来处理这个问题', { exact: true })).toBeVisible()
     await expect(page.getByText('实时在线', { exact: true })).toBeVisible()
+    await page.goto('/ticket/after-sales')
+    const row = page.locator('.el-table__body tr:visible').filter({ hasText: '20260615001' })
+    await row.getByRole('button', { name: '通过', exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: '确认通过' }).click()
+    await expect(page.getByRole('dialog')).not.toBeVisible()
+    await page.locator('.el-select').filter({ has: page.getByRole('combobox', { name: '处理状态' }) }).click()
+    await page.getByRole('option', { name: '已通过', exact: true }).click()
+    await expect(row).toContainText('自动付款失败')
+    await row.getByRole('button', { name: '登记已付款' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: '确认已付款' }).click()
+    await expect(page.getByRole('dialog')).not.toBeVisible()
+    await expect(row).toContainText('已付款')
   } finally {
     backend.kill()
     await new Promise<void>((done) => {

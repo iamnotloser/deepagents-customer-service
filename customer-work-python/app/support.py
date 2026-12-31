@@ -53,6 +53,10 @@ def list_refund_approvals(status: str = 'PENDING', db: Session = Depends(get_db)
 
 @router.post('/refund-approvals/{approval_id}/{decision}', dependencies=[Depends(require_support)])
 def decide_refund(approval_id: str, decision: str, data: ApprovalDecision, db: Session = Depends(get_db)):
+    return decide_refund_for(approval_id, decision, data, 'local-support', db)
+
+
+def decide_refund_for(approval_id: str, decision: str, data: ApprovalDecision, operator: str, db: Session):
     if decision not in {'approve', 'deny'}:
         raise HTTPException(404, '操作不存在')
     item = db.get(ApprovalRequest, approval_id)
@@ -72,7 +76,7 @@ def decide_refund(approval_id: str, decision: str, data: ApprovalDecision, db: S
     result = db.execute(update(ApprovalRequest).where(ApprovalRequest.id == approval_id,
                         ApprovalRequest.type == 'REFUND', ApprovalRequest.status == 'PENDING')
                         .values(status='APPROVED' if decision == 'approve' else 'DENIED',
-                                operator='local-support', decision_note=note or None, decided_at_ms=now_ms(), **execution),
+                                operator=operator, decision_note=note or None, decided_at_ms=now_ms(), **execution),
                         execution_options={'synchronize_session': False})
     if result.rowcount != 1:
         db.rollback()
