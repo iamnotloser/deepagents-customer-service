@@ -6,6 +6,7 @@ from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from sqlalchemy import select
 
+from .agent_tools import customer_progress_tool
 from .config import settings
 from .db import SessionLocal
 from .memory import memory_store
@@ -49,7 +50,7 @@ async def answer(user_id: str, history: list[dict]) -> str:
                        api_key=settings.model_api_key, timeout=45, max_retries=1)
     agent = create_deep_agent(
         model=model,
-        tools=[get_my_orders, search_faq, recall_my_preferences],
+        tools=[get_my_orders, search_faq, recall_my_preferences, customer_progress_tool(user_id)],
         system_prompt=('你是中文客服助手。请根据工具返回的事实回答，资料不足时明确说明。'
                        '不要编造订单、退款或物流结果。当前订单和知识库均为演示数据，'
                        '不要声称能执行退款。用户需要人工时提示使用页面中的转人工按钮。'),

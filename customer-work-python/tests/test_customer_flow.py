@@ -28,6 +28,8 @@ from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, ChatAtt
 from app.security import passwords, user_from_token
 from scripts import bootstrap_admin
 
+ORIGINAL_AGENT_ANSWER = agent.answer
+
 
 @pytest.fixture
 def client(monkeypatch):
@@ -1865,3 +1867,59 @@ def test_customer_invoice_request_is_owned_idempotent_and_admin_can_issue_or_rej
     assert client.get(url, headers=headers(owner)).json()[0]['status'] == 'REJECTED'
     assert client.post(f"/api/ticket/after-sales/invoices/{rejected['id']}/issue", headers=admin_headers,
                        json={'invoiceNo': 'SHOULD-NOT-WORK'}).status_code == 409
+
+
+def test_agent_progress_tool_reads_only_owned_order_and_session(client, monkeypatch):
+    import json
+    from app import agent_tools
+    owner = signup(client, 'progress-owner')
+    other = signup(client, 'progress-other')
+    order_id = client.get('/api/customer/user/orders', headers=headers(owner)).json()[0]['orderId']
+    owner_session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()['sessionId']
+    other_session = client.post('/api/customer/user/sessions', headers=headers(other)).json()['sessionId']
+    with SessionLocal() as db:
+        db.add_all([
+            AfterSalesRequest(refund_no='AS-progress', order_id=order_id, type='RETURN', status='PENDING',
+                              reason='private reason', created_at_ms=1, handled_at_ms=0),
+            InvoiceRequest(order_id=order_id, invoice_title='private title', status='ISSUED',
+                           invoice_no='private number', created_at_ms=2, handled_at_ms=3),
+            ApprovalRequest(id='AP-own', type='REFUND', session_id=owner_session, order_id=order_id,
+                            amount='10', status='APPROVED', execution_status='NOT_APPLICABLE', created_at_ms=3),
+            ApprovalRequest(id='AP-other', type='REFUND', session_id=other_session, order_id=order_id,
+                            amount='9', status='PENDING', created_at_ms=4),
+        ])
+        db.commit()
+    tool = agent_tools.customer_progress_tool(owner['userId'])
+    result = json.loads(tool.invoke({'order_id': order_id}))
+    assert result['afterSales'][0]['requestNo'] == 'AS-progress'
+    assert result['invoices'][0]['status'] == 'ISSUED'
+    assert [row['id'] for row in result['refundApprovals']] == ['AP-own']
+    assert '不代表退款到账' in result['note']
+    assert 'private' not in json.dumps(result)
+    assert 'error' in json.loads(agent_tools.customer_progress_tool(other['userId']).invoke({'order_id': order_id}))
+    monkeypatch.setattr(agent_tools, 'SessionLocal', lambda: (_ for _ in ()).throw(SQLAlchemyError('secret SQL')))
+    failure = tool.invoke({'order_id': order_id})
+    assert '暂时不可用' in failure and 'secret SQL' not in failure
+
+
+def test_deep_agent_registers_authenticated_progress_tool(client, monkeypatch):
+    from types import SimpleNamespace
+    captured = {}
+    monkeypatch.setattr(agent, 'settings', SimpleNamespace(model_base_url='https://example.invalid/v1',
+                                                            model='test-model', model_api_key='test-only-key'))
+    monkeypatch.setattr(agent, 'ChatOpenAI', lambda **kwargs: object())
+
+    class FakeAgent:
+        async def ainvoke(self, data, config):
+            captured['history'] = data['messages']
+            return {'messages': [SimpleNamespace(type='ai', tool_calls=[], text='测试答复')]}
+
+    def fake_create(**kwargs):
+        captured['tools'] = kwargs['tools']
+        return FakeAgent()
+
+    monkeypatch.setattr(agent, 'create_deep_agent', fake_create)
+    result = asyncio.run(ORIGINAL_AGENT_ANSWER('U-authenticated', [{'role': 'user', 'content': '进度如何'}]))
+    assert result == '测试答复'
+    assert 'query_order_after_sales' in [item.name for item in captured['tools']]
+    assert captured['history'][0]['content'] == '进度如何'
