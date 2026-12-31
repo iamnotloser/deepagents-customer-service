@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from .admin_captcha import CaptchaStore, TTL
-from .admin_security import admin_from_token, authenticate, has_permission, issue_admin_token
+from .admin_security import ROLE_PERMISSIONS, admin_from_token, authenticate, issue_admin_token
 from .db import get_db
 from .models import AdminAccount
 
@@ -98,8 +98,7 @@ def register_options():
 
 @router.get('/auth/permissions')
 def permissions(account: AdminAccount = Depends(current_admin)):
-    names = ('admin:manage', 'ticket:read', 'ticket:write', 'refund:read', 'refund:decide')
-    return result([name for name in names if has_permission(account, name)])
+    return result(sorted(ROLE_PERMISSIONS.get(account.role, ())))
 
 
 @router.get('/menu/routes')

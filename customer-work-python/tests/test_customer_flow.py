@@ -153,6 +153,60 @@ def test_admin_slider_rejects_expired_invalid_and_rate_limited_challenges(client
     assert client.post('/api/auth/login-captcha/challenge').status_code == 429
 
 
+def test_admin_ticket_contract_permissions_and_distinct_assignees(client):
+    user = signup(client, 'admin-ticket-customer')
+    session = client.post('/api/customer/user/sessions', headers=headers(user)).json()
+    ticket_id = session['ticketId']
+    with SessionLocal() as db:
+        first = AdminAccount(id='ADM-a', username='agent-a', password_hash=passwords.hash('long-password-a'),
+                             nickname='坐席一', role='AGENT', enabled=True, session_epoch=0)
+        second = AdminAccount(id='ADM-b', username='agent-b', password_hash=passwords.hash('long-password-b'),
+                              nickname='坐席二', role='AGENT', enabled=True, session_epoch=0)
+        manager = AdminAccount(id='ADM-c', username='manager', password_hash=passwords.hash('long-password-c'),
+                               nickname='管理员', role='ADMIN', enabled=True, session_epoch=0)
+        db.add_all([first, second, manager])
+        db.commit()
+        first_auth = {'Authorization': admin_security.issue_admin_token(first)}
+        second_auth = {'Authorization': admin_security.issue_admin_token(second)}
+        manager_auth = {'Authorization': admin_security.issue_admin_token(manager)}
+    root = '/api/ticket'
+    path = f'{root}/{ticket_id}'
+    assert client.get(root + '/page').status_code == 401
+    assert client.get(root + '/page', headers=headers(user)).status_code == 401
+    assert client.post(f'/api/customer/user/tickets/{ticket_id}/handoff', headers=headers(user), json={}).status_code == 200
+    queue = client.get(root + '/page', headers=first_auth, params={'status': 'WAITING_AGENT', 'pageNum': 1, 'pageSize': 10})
+    assert queue.status_code == 200 and queue.json()['data']['total'] == 1
+    assert client.get(root + '/page', headers=first_auth, params={'status': 'invalid'}).status_code == 400
+    assert client.post(path + '/claim', headers=first_auth).status_code == 200
+    assert client.post(path + '/claim', headers=second_auth).status_code == 409
+    body = {'clientMsgId': 'agent-a-001', 'content': '请提供订单号'}
+    assert client.post(path + '/reply', headers=second_auth, json=body).status_code == 403
+    reply = client.post(path + '/reply', headers=first_auth, json=body)
+    assert reply.json()['data']['senderId'] == 'ADM-a'
+    assert client.post(path + '/reply', headers=first_auth, json=body).json()['data'] == reply.json()['data']
+    assert client.get(path + '/receipts/agent-a-001', headers=second_auth).json()['data']['message'] is None
+    assert client.get(path + '/receipts/agent-a-001', headers=first_auth).json()['data']['message'] == reply.json()['data']
+    assert client.post(path + '/hold', headers=second_auth, json={}).status_code == 409
+    assert client.post(path + '/hold', headers=first_auth, json={}).status_code == 200
+    assert client.post(path + '/reply', headers=first_auth, json={'clientMsgId': 'hold-reply', 'content': '补充信息'}).status_code == 200
+    assert client.post(path + '/resume', headers=first_auth).status_code == 200
+    assert client.post(path + '/transfer', headers=first_auth, json={'toAgent': 'ADM-b'}).status_code == 200
+    assert client.post(path + '/reply', headers=first_auth, json={'clientMsgId': 'old-agent', 'content': '旧坐席'}).status_code == 403
+    assert client.put(path + '/priority', headers=second_auth, json={'priority': 'URGENT'}).status_code == 200
+    assert client.put(path + '/category', headers=second_auth, json={'category': 'AFTER_SALE'}).status_code == 200
+    assert client.post(path + '/resolve', headers=second_auth, json={'note': '已经处理'}).status_code == 200
+    assert client.post(path + '/close', headers=second_auth, json={'reason': '关闭'}).status_code == 403
+    assert client.post(path + '/close', headers=manager_auth, json={'reason': '用户已确认'}).status_code == 200
+    detail = client.get(path, headers=manager_auth).json()['data']
+    assert detail['ticket']['status'] == 'CLOSED'
+    assert detail['ticket']['priority'] == 'URGENT' and detail['ticket']['category'] == 'AFTER_SALE'
+    agent_events = [e for e in detail['events'] if e['actorType'] == 'AGENT']
+    assert agent_events[0]['actorId'] == 'ADM-a'
+    assert agent_events[-1]['actorId'] == 'ADM-c'
+    assert client.put(path + '/priority', headers=manager_auth, json={'priority': 'LOW'}).status_code == 409
+    assert client.get(path + '/messages', headers=manager_auth).json()['data'][-1]['content'] == '补充信息'
+
+
 def test_admin_invalid_slider_track_consumes_challenge(client, monkeypatch):
     store = CaptchaStore()
     now = [10.0]

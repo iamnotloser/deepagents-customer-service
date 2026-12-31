@@ -129,6 +129,10 @@ def messages(ticket_id: str, before_id: int | None = Query(default=None, alias='
 @router.post('/tickets/{ticket_id}/transfer', dependencies=[Depends(require_support)])
 async def transition(ticket_id: str, request: Request, db: Session = Depends(get_db)):
     action = request.url.path.rsplit('/', 1)[-1]
+    return await transition_for(ticket_id, action, 'local-support', db)
+
+
+async def transition_for(ticket_id: str, action: str, operator: str, db: Session):
     transitions = {'hold': ('PROCESSING', 'ON_HOLD', 'HOLD'),
                    'resume': ('ON_HOLD', 'PROCESSING', 'RESUME'),
                    'transfer': (None, 'WAITING_AGENT', 'TRANSFER')}
@@ -140,14 +144,14 @@ async def transition(ticket_id: str, request: Request, db: Session = Depends(get
     valid_states = (source,) if source else ('PROCESSING', 'ON_HOLD')
     if not ticket:
         raise HTTPException(404, '工单不存在')
-    if ticket.status not in valid_states or ticket.assignee != 'local-support':
+    if ticket.status not in valid_states or ticket.assignee != operator:
         raise HTTPException(409, '当前工单状态不允许此操作')
     previous, timestamp = ticket.status, now_ms()
     ticket.status, ticket.updated_at_ms = target, timestamp
     if action == 'transfer':
         ticket.assignee = None
     event = TicketEvent(ticket_id=ticket.id, event_type=event_type, from_status=previous,
-                        to_status=target, actor_type='AGENT', created_at_ms=timestamp)
+                        to_status=target, actor_type='AGENT', actor_id=operator, created_at_ms=timestamp)
     db.add(event)
     db.commit()
     await connections.publish(ticket.user_id, {'type': 'ticket_event', 'data': {'ticketId': ticket.id,
@@ -158,13 +162,17 @@ async def transition(ticket_id: str, request: Request, db: Session = Depends(get
 
 @router.post('/tickets/{ticket_id}/claim', dependencies=[Depends(require_support)])
 async def claim(ticket_id: str, db: Session = Depends(get_db)):
+    return await claim_for(ticket_id, 'local-support', db)
+
+
+async def claim_for(ticket_id: str, operator: str, db: Session):
     timestamp = now_ms()
     result = db.execute(update(Ticket).where(Ticket.id == ticket_id, Ticket.status == 'WAITING_AGENT')
-                        .values(status='PROCESSING', assignee='local-support', updated_at_ms=timestamp))
+                        .values(status='PROCESSING', assignee=operator, updated_at_ms=timestamp))
     if result.rowcount != 1:
         db.rollback()
         raise HTTPException(409, '工单不存在或已被接单')
-    event = TicketEvent(ticket_id=ticket_id, event_type='CLAIM', from_status='WAITING_AGENT', to_status='PROCESSING', actor_type='AGENT', created_at_ms=timestamp)
+    event = TicketEvent(ticket_id=ticket_id, event_type='CLAIM', from_status='WAITING_AGENT', to_status='PROCESSING', actor_type='AGENT', actor_id=operator, created_at_ms=timestamp)
     db.add(event)
     db.commit()
     ticket = db.get(Ticket, ticket_id)
@@ -176,6 +184,10 @@ async def claim(ticket_id: str, db: Session = Depends(get_db)):
 
 @router.post('/tickets/{ticket_id}/reply', dependencies=[Depends(require_support)])
 async def reply(ticket_id: str, data: Reply, db: Session = Depends(get_db)):
+    return await reply_for(ticket_id, data, 'local-support', db)
+
+
+async def reply_for(ticket_id: str, data: Reply, operator: str, db: Session):
     ticket = db.scalar(select(Ticket).where(Ticket.id == ticket_id).with_for_update())
     if not ticket:
         raise HTTPException(404, '工单不存在')
@@ -188,13 +200,15 @@ async def reply(ticket_id: str, data: Reply, db: Session = Depends(get_db)):
         saved = db.scalar(select(Message).where(Message.session_id == ticket.session_id,
                                                 Message.client_msg_id == data.clientMsgId))
         if saved:
-            if saved.sender_type != 'AGENT' or saved.sender_id != 'local-support' or saved.content != content:
+            if saved.sender_type != 'AGENT' or saved.sender_id != operator or saved.content != content:
                 raise HTTPException(409, '消息标识已用于不同的消息')
             return message_view(saved)
-    if ticket.status not in ('PROCESSING', 'ON_HOLD') or ticket.assignee != 'local-support':
+    if ticket.assignee != operator:
+        raise HTTPException(403, '工单由其他坐席处理')
+    if ticket.status not in ('PROCESSING', 'ON_HOLD'):
         raise HTTPException(409, '请先接单再回复')
     message = Message(message_id=new_id('MSG'), session_id=ticket.session_id, ticket_id=ticket.id,
-                      sender_type='AGENT', sender_id='local-support', content=content,
+                      sender_type='AGENT', sender_id=operator, content=content,
                       client_msg_id=data.clientMsgId, created_at_ms=now_ms())
     db.add(message)
     ticket.updated_at_ms = message.created_at_ms
@@ -206,35 +220,45 @@ async def reply(ticket_id: str, data: Reply, db: Session = Depends(get_db)):
             raise
         saved = db.scalar(select(Message).where(Message.session_id == ticket.session_id,
                                                 Message.client_msg_id == data.clientMsgId))
-        if saved and saved.sender_type == 'AGENT' and saved.sender_id == 'local-support' and saved.content == content:
+        if saved and saved.sender_type == 'AGENT' and saved.sender_id == operator and saved.content == content:
             return message_view(saved)
         raise HTTPException(409, '消息标识已用于不同的消息') from None
     output = message_view(message)
     await connections.publish(ticket.user_id, {'type': 'chat', 'data': {'id': output['id'], 'messageId': output['messageId'],
         'sessionId': output['sessionId'], 'ticketId': output['ticketId'], 'senderType': 'AGENT',
-        'senderId': 'local-support', 'content': output['content'], 'ts': output['createdAtMs']}})
+        'senderId': operator, 'content': output['content'], 'ts': output['createdAtMs']}})
     return output
 
 
 @router.get('/tickets/{ticket_id}/receipts/{client_id}', dependencies=[Depends(require_support)])
 def reply_receipt(ticket_id: str, client_id: str, db: Session = Depends(get_db)):
+    return reply_receipt_for(ticket_id, client_id, 'local-support', db)
+
+
+def reply_receipt_for(ticket_id: str, client_id: str, operator: str, db: Session):
     ticket = db.get(Ticket, ticket_id)
     if not ticket:
         raise HTTPException(404, '工单不存在')
     message = db.scalar(select(Message).where(Message.ticket_id == ticket_id, Message.client_msg_id == client_id,
-                                              Message.sender_type == 'AGENT', Message.sender_id == 'local-support'))
+                                              Message.sender_type == 'AGENT', Message.sender_id == operator))
     return {'clientMsgId': client_id, 'message': message_view(message) if message else None}
 
 
 @router.post('/tickets/{ticket_id}/resolve', dependencies=[Depends(require_support)])
 async def resolve(ticket_id: str, db: Session = Depends(get_db)):
+    return await resolve_for(ticket_id, 'local-support', None, db)
+
+
+async def resolve_for(ticket_id: str, operator: str, note: str | None, db: Session):
     ticket = db.scalar(select(Ticket).where(Ticket.id == ticket_id).with_for_update())
-    if not ticket or ticket.status != 'PROCESSING':
+    if not ticket or ticket.status != 'PROCESSING' or ticket.assignee != operator:
         raise HTTPException(409, '只有处理中工单可以提交完成')
     ticket.status = 'WAITING_CONFIRM'
+    ticket.resolve_note = note
     ticket.updated_at_ms = now_ms()
     event = TicketEvent(ticket_id=ticket.id, event_type='MARK_RESOLVED', from_status='PROCESSING',
-                        to_status='WAITING_CONFIRM', actor_type='AGENT', created_at_ms=ticket.updated_at_ms)
+                        to_status='WAITING_CONFIRM', actor_type='AGENT', actor_id=operator,
+                        note=note, created_at_ms=ticket.updated_at_ms)
     db.add(event)
     db.commit()
     await connections.publish(ticket.user_id, {'type': 'ticket_event', 'data': {'ticketId': ticket.id,

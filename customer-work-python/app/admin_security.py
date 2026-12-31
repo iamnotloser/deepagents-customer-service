@@ -12,8 +12,12 @@ from .security import passwords
 
 ADMIN_AUDIENCE = 'customer-work-admin'
 ROLE_PERMISSIONS = {
-    'ADMIN': frozenset({'admin:manage', 'ticket:read', 'ticket:write', 'refund:read', 'refund:decide'}),
-    'AGENT': frozenset({'ticket:read', 'ticket:write', 'refund:read'}),
+    'ADMIN': frozenset({'admin:manage', 'ticket:read', 'ticket:write', 'refund:read', 'refund:decide',
+                        'user-ticket:view', 'user-ticket:claim', 'user-ticket:reply', 'user-ticket:edit',
+                        'user-ticket:transfer', 'user-ticket:resolve', 'user-ticket:close'}),
+    'AGENT': frozenset({'ticket:read', 'ticket:write', 'refund:read', 'user-ticket:view',
+                        'user-ticket:claim', 'user-ticket:reply', 'user-ticket:edit',
+                        'user-ticket:transfer', 'user-ticket:resolve'}),
 }
 _DUMMY_PASSWORD_HASH = passwords.hash('not-a-real-account-password')
 
