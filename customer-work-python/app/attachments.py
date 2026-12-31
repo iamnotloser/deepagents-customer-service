@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from .config import settings
 from .models import ChatAttachment
 from .ooxml import OoxmlError, docx_text, pptx_text, xlsx_text
+from .pdf_extract import PdfExtractionError, pdf_text
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +100,11 @@ def _parse_content(data: bytes, extension: str) -> str:
         parser.feed(data.decode('utf-8', errors='replace'))
         parser.close()
         return parser.text()
+    if extension == 'pdf':
+        try:
+            return pdf_text(data, MAX_PARSED_CHARS)
+        except PdfExtractionError as error:
+            raise AttachmentParseError(str(error)) from None
     if extension in ('docx', 'pptx', 'xlsx'):
         try:
             parser = {'docx': docx_text, 'pptx': pptx_text, 'xlsx': xlsx_text}[extension]

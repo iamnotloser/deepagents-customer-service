@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import re
@@ -13,9 +14,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import attachments, avatars, connections
-from .db import get_db
+from .db import SessionLocal, get_db
 from .models import (
-    ApprovalRequest, CsatSurvey, MemoryConsent, Message, MessageFeedback, Order, SlotFillingProgress,
+    ApprovalRequest, ChatAttachment, CsatSurvey, MemoryConsent, Message, MessageFeedback, Order, SlotFillingProgress,
     Ticket, TicketEvent, User,
 )
 from .memory import memory_store
@@ -228,6 +229,15 @@ async def publish_ticket_event(ticket: Ticket, event: TicketEvent) -> None:
     })
 
 
+def store_pdf_attachment(data: bytes, file_name: str, session_id: str, user_id: str) -> ChatAttachment:
+    # Use a separate session because parsing and storage run outside the event loop.
+    with SessionLocal() as worker_db:
+        if session_id.strip():
+            owned_session(worker_db, user_id, session_id)
+        return attachments.parse_and_store(worker_db, data=data, file_name=file_name, session_id=session_id,
+                                           uploader_id=user_id, channel='user_chat')
+
+
 @router.post('/attachment')
 async def upload_attachment(file: UploadFile = File(...), sessionId: str | None = Form(default=None),
                             user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -246,10 +256,16 @@ async def upload_attachment(file: UploadFile = File(...), sessionId: str | None 
             f'limit {attachments.MAX_FILE_SIZE_BYTES // (1024 * 1024)}MB',
         )
     try:
-        record = attachments.parse_and_store(
-            db, data=data, file_name=file.filename or '', session_id=session_id,
-            uploader_id=user.id, channel='user_chat',
-        )
+        file_name = file.filename or ''
+        if file_name.lower().endswith('.pdf'):
+            user_id = user.id
+            db.close()  # Release the request connection before waiting on the isolated worker.
+            record = await asyncio.to_thread(store_pdf_attachment, data, file_name, session_id, user_id)
+        else:
+            record = attachments.parse_and_store(
+                db, data=data, file_name=file_name, session_id=session_id,
+                uploader_id=user.id, channel='user_chat',
+            )
     except attachments.AttachmentValidationError as error:
         raise HTTPException(400, str(error)) from None
     except attachments.AttachmentStorageError as error:

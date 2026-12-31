@@ -2874,3 +2874,157 @@ def test_xlsx_real_openpyxl_workbook_keeps_hidden_data_out(client):
     assert all(value in text for value in ['工作表：对账表', 'A1: 商品', 'B1: 金额', 'A2: 耳机',
                                             'B2: 125.5', 'C2: [公式没有缓存值]'])
     assert 'HIDDEN-COLUMN' not in text and 'HIDDEN-ROW' not in text and 'HIDDEN-SHEET' not in text
+
+
+def make_test_pdf(*, text=b'Hello PDF text', pages=1, encrypted=False, compressed=False):
+    from io import BytesIO
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+    writer = PdfWriter()
+    for index in range(pages):
+        page = writer.add_blank_page(width=612, height=792)
+        if text is not None and index == 0:
+            font = DictionaryObject({NameObject('/Type'): NameObject('/Font'), NameObject('/Subtype'): NameObject('/Type1'),
+                                     NameObject('/BaseFont'): NameObject('/Helvetica')})
+            page[NameObject('/Resources')] = DictionaryObject({NameObject('/Font'): DictionaryObject({NameObject('/F1'): font})})
+            stream = DecodedStreamObject()
+            stream.set_data(b'BT /F1 12 Tf 72 720 Td (' + text + b') Tj ET')
+            page[NameObject('/Contents')] = writer._add_object(stream.flate_encode() if compressed else stream)
+    if encrypted:
+        writer.encrypt('test-only-password')
+    output = BytesIO()
+    writer.write(output)
+    return output.getvalue()
+
+
+def test_pdf_upload_extracts_real_text_and_reports_unsupported_cases(client):
+    owner = signup(client, 'pdf-extract-customer')
+    other = signup(client, 'pdf-extract-other')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    def upload(data):
+        return client.post('/api/customer/attachment', headers=headers(owner), data={'sessionId': session['sessionId']},
+                           files={'file': ('test.pdf', data, 'application/pdf')})
+    forbidden = client.post('/api/customer/attachment', headers=headers(other), data={'sessionId': session['sessionId']},
+                            files={'file': ('test.pdf', b'PDF', 'application/pdf')})
+    assert forbidden.status_code == 404
+    fixture = Path(__file__).parent / 'fixtures' / 'text.pdf'
+    result = upload(fixture.read_bytes())
+    assert result.status_code == 200 and result.json()['parseStatus'] == 'SUCCESS'
+    assert result.json()['content'] == 'Hello PDF text'
+    # Chinese fixture was created with ReportLab and requires no runtime ReportLab dependency.
+    chinese = upload((Path(__file__).parent / 'fixtures' / 'chinese-text.pdf').read_bytes())
+    assert chinese.json()['parseStatus'] == 'SUCCESS'
+    assert '您好，订单已发货。' in chinese.json()['content'] and '请留意物流信息。' in chinese.json()['content']
+    repaired = upload(b'leading garbage\n' + fixture.read_bytes())
+    assert repaired.json()['parseStatus'] == 'SUCCESS' and repaired.json()['content'] == 'Hello PDF text'
+    blank = upload(make_test_pdf(text=None))
+    assert blank.json()['parseStatus'] == 'FAILED' and 'OCR' in blank.json()['errorMessage']
+    encrypted = upload(make_test_pdf(encrypted=True))
+    assert encrypted.json()['parseStatus'] == 'FAILED' and '加密' in encrypted.json()['errorMessage']
+    too_many = upload(make_test_pdf(text=None, pages=101))
+    assert too_many.json()['parseStatus'] == 'FAILED' and '页数超过' in too_many.json()['errorMessage']
+    invalid = upload(b'not a PDF')
+    assert invalid.json()['parseStatus'] == 'FAILED' and invalid.json()['errorMessage'] == 'PDF 文档无法解析'
+    long_pdf = upload(make_test_pdf(text=b'A' * (attachments.MAX_PARSED_CHARS + 50)))
+    assert long_pdf.json()['parseStatus'] == 'SUCCESS'
+    assert long_pdf.json()['content'] == 'A' * attachments.MAX_PARSED_CHARS + attachments.TRUNCATED_SUFFIX
+
+
+def test_pdf_worker_rejects_overlarge_decompressed_stream(client):
+    owner = signup(client, 'pdf-compression-limit')
+    data = make_test_pdf(text=b'A' * (9 * 1024 * 1024), compressed=True)
+    assert len(data) < attachments.MAX_FILE_SIZE_BYTES
+    response = client.post('/api/customer/attachment', headers=headers(owner),
+                           files={'file': ('large.pdf', data, 'application/pdf')})
+    assert response.status_code == 200 and response.json()['parseStatus'] == 'FAILED'
+    assert response.json()['content'] == ''
+
+
+def test_pdf_worker_uses_sanitized_environment_and_hides_untrusted_errors(client, monkeypatch):
+    from types import SimpleNamespace
+    from app import pdf_extract
+    monkeypatch.setenv('MODEL_API_KEY', 'private-provider-key')
+    captured = {}
+    def fake_run(args, **kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(returncode=0, stdout=b'{"text":"safe text"}')
+    monkeypatch.setattr(pdf_extract.subprocess, 'run', fake_run)
+    assert pdf_extract.pdf_text(b'data', 100) == 'safe text'
+    assert 'MODEL_API_KEY' not in captured['env'] and captured['timeout'] == pdf_extract.PDF_TIMEOUT_SECONDS
+    monkeypatch.setattr(pdf_extract.subprocess, 'run', lambda *_args, **_kwargs: SimpleNamespace(
+        returncode=0, stdout=b'{"error":"private-provider-key"}'))
+    with pytest.raises(pdf_extract.PdfExtractionError, match='PDF 文档无法解析') as error:
+        pdf_extract.pdf_text(b'data', 100)
+    assert 'private-provider-key' not in str(error.value)
+
+
+def test_pdf_parsing_does_not_block_other_requests(client, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    owner = signup(client, 'pdf-nonblocking-customer')
+    started, release = threading.Event(), threading.Event()
+    def slow_parser(_data, _limit):
+        started.set()
+        if not release.wait(10):
+            raise RuntimeError('test parser did not receive release')
+        return '测试正文'
+    monkeypatch.setattr(attachments, 'pdf_text', slow_parser)
+    def upload():
+        return client.post('/api/customer/attachment', headers=headers(owner),
+                           files={'file': ('slow.pdf', b'PDF fixture', 'application/pdf')})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = pool.submit(upload)
+        try:
+            assert started.wait(5)
+            health = pool.submit(client.get, '/health').result(timeout=4)
+            assert health.status_code == 200
+        finally:
+            release.set()
+        response = pending.result(timeout=10)
+    assert response.status_code == 200 and response.json()['content'] == '测试正文'
+
+
+def test_pdf_worker_timeout_and_capacity_fail_safely(client, monkeypatch):
+    import subprocess
+    from threading import BoundedSemaphore
+    from types import SimpleNamespace
+    from app import pdf_extract
+    semaphore = BoundedSemaphore(1)
+    monkeypatch.setattr(pdf_extract, '_slots', semaphore)
+    def timeout(*_args, **_kwargs):
+        raise subprocess.TimeoutExpired(cmd='private command', timeout=1)
+    monkeypatch.setattr(pdf_extract.subprocess, 'run', timeout)
+    with pytest.raises(pdf_extract.PdfExtractionError, match='PDF 解析超时') as error:
+        pdf_extract.pdf_text(b'file', 100)
+    assert 'private' not in str(error.value)
+    assert semaphore.acquire(blocking=False)
+    try:
+        with pytest.raises(pdf_extract.PdfExtractionError, match='PDF 解析繁忙'):
+            pdf_extract.pdf_text(b'file', 100)
+    finally:
+        semaphore.release()
+    monkeypatch.setattr(pdf_extract.subprocess, 'run', lambda *_args, **_kwargs: SimpleNamespace(
+        returncode=0, stdout=b'{"text":"ok"}'))
+    assert pdf_extract.pdf_text(b'file', 100) == 'ok'
+
+
+def test_pdf_resource_limit_never_raises_existing_hard_limit(client):
+    from app.pdf_worker import bounded_limit
+    assert bounded_limit(256, -1, -1) == 256
+    assert bounded_limit(256, 128, -1) == 128
+    assert bounded_limit(256, 512, -1) == 256
+    with pytest.raises(ValueError):
+        bounded_limit(256, 0, -1)
+
+
+def test_pdf_upload_releases_request_database_connection_before_worker(client, monkeypatch):
+    from types import SimpleNamespace
+    owner = signup(client, 'pdf-connection-release')
+    observed = []
+    def fake_store(data, file_name, session_id, user_id):
+        observed.append(engine.pool.checkedout())
+        return SimpleNamespace(id='pdf-record', file_name=file_name, parsed_text='text',
+                               parse_status='SUCCESS', error_message=None)
+    monkeypatch.setattr(customer, 'store_pdf_attachment', fake_store)
+    response = client.post('/api/customer/attachment', headers=headers(owner),
+                           files={'file': ('test.pdf', b'PDF fixture', 'application/pdf')})
+    assert response.status_code == 200 and observed == [0]

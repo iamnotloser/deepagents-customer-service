@@ -1280,6 +1280,8 @@ onUnmounted(() => {
           class="attachment-note" role="status">DOCX 正文可能包含隐藏文字，请检查文件后再发送。</p>
         <p v-if="attachments.some((item) => item.status === 'success' && /\.xlsx$/i.test(item.name))"
           class="attachment-note" role="status">表格公式只读取缓存结果，数值和日期保留原始值。</p>
+        <p v-if="attachments.some((item) => item.status === 'success' && /\.pdf$/i.test(item.name))"
+          class="attachment-note" role="status">PDF 可能包含隐藏文字；扫描图片暂不支持识别。</p>
         <p v-if="attachmentBlocked" class="attachment-warning" role="status">
           请等待附件上传完成，或移除失败附件
         </p>

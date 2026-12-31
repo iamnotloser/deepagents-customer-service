@@ -812,3 +812,22 @@ for (const width of [390, 1440]) {
     expect(fixture.unexpected).toEqual([])
   })
 }
+
+for (const width of [390, 1440]) {
+  test(`PDF 模拟解析结果在 ${width}px 客户端作为附件发送`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    const fixture = await installConversation(page)
+    await page.route('**/api/customer/attachment', route => route.fulfill({ json: {
+      id: 'pdf-fixture', fileName: '订单.pdf', content: 'PDF 文字正文', parseStatus: 'SUCCESS', errorMessage: null,
+    } }))
+    await page.getByLabel('消息内容').fill('请查看 PDF')
+    await page.locator('input[type="file"]').setInputFiles({ name: '订单.pdf',
+      mimeType: 'application/pdf', buffer: Buffer.from('fixture') })
+    await expect(page.locator('.attachment-note')).toContainText('PDF 可能包含隐藏文字')
+    await page.getByRole('button', { name: '发送', exact: true }).click()
+    await expect.poll(() => fixture.commands.length).toBe(1)
+    expect(fixture.commands[0]!.content).toContain('订单.pdf')
+    expect(fixture.commands[0]!.content).toContain('PDF 文字正文')
+    expect(fixture.unexpected).toEqual([])
+  })
+}

@@ -1,0 +1,3 @@
+# Preserve generated document fixtures byte-for-byte; PDF xref entries require trailing spaces.
+*.pdf -diff -text
+*.xlsx -diff -text

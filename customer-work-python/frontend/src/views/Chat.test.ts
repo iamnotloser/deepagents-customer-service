@@ -467,6 +467,18 @@ describe('Chat', () => {
     wrapper.unmount()
   })
 
+  it('PDF 文字层解析后提示隐藏文字并随消息发送', async () => {
+    uploadAttachmentMock.mockResolvedValueOnce({ id: 'pdf-1', parseStatus: 'SUCCESS', content: 'PDF 正文' })
+    const wrapper = await mountReadyChat()
+    await wrapper.findComponent(UploaderStub).props('afterRead')!({ file: new File(['pdf'], '订单.pdf') })
+    await flushPromises()
+    expect(wrapper.get('.attachment-note').text()).toContain('PDF 可能包含隐藏文字')
+    await wrapper.get('.send-button').trigger('click')
+    const command = sendMock.mock.calls[0][0].data
+    expect(command.content).toContain('订单.pdf')
+    expect(command.content).toContain('PDF 正文')
+    wrapper.unmount()
+  })
   it('XLSX 可见单元格解析成功后随消息发送', async () => {
     uploadAttachmentMock.mockResolvedValueOnce({ id: 'xlsx-1', parseStatus: 'SUCCESS', content: '工作表：Visible\nA1: 示例' })
     const wrapper = await mountReadyChat()
