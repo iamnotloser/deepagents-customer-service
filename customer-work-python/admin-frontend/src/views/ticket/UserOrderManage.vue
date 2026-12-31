@@ -222,6 +222,7 @@ void loadList()
         <div><h2>订单记录</h2><p>查询履约信息，核对客户的订单与收货安排。</p></div>
         <el-tag v-if="canView && !canEdit" type="info" effect="plain">只读访问</el-tag>
       </div>
+      <el-alert v-if="canView" title="当前为演示订单；改址仅记录地址，不会通知承运商，取消也不会操作真实订单或退款。" type="warning" :closable="false" show-icon />
       <el-alert v-if="!canView" title="暂无订单查看权限" type="info" :closable="false" show-icon />
       <template v-else>
         <div class="toolbar">

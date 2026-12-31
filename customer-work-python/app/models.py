@@ -78,6 +78,17 @@ class Order(Base):
     product_name: Mapped[str] = mapped_column(String(200))
     amount: Mapped[str] = mapped_column(String(30))
     status: Mapped[str] = mapped_column(String(30))
+    receiver_addr: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class OrderActionAudit(Base):
+    __tablename__ = 'order_action_audit'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    order_id: Mapped[str] = mapped_column(ForeignKey('demo_orders.id'), index=True)
+    admin_id: Mapped[str] = mapped_column(ForeignKey('admin_accounts.id'))
+    action: Mapped[str] = mapped_column(String(32))
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at_ms: Mapped[int] = mapped_column(BigInteger)
 
 

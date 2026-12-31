@@ -24,7 +24,7 @@ from app import admin, admin_after_sales, admin_security, agent, attachments, av
 from app.admin_captcha import CaptchaStore
 from app.db import Base, SessionLocal, engine
 from app.main import app
-from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, ChatAttachment, CsatSurvey, InvoiceRequest, Message, Order, SlotFillingProgress, User
+from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, ChatAttachment, CsatSurvey, InvoiceRequest, Message, Order, OrderActionAudit, SlotFillingProgress, User
 from app.security import passwords, user_from_token
 from scripts import bootstrap_admin
 
@@ -1953,4 +1953,58 @@ def test_admin_order_directory_read_only_filters_and_permissions(client):
     detail = client.get(f'/api/ticket/orders/{first_order}', headers=auth).json()['data']
     assert detail['orderId'] == first_order and detail['logisticsTrace'] is None
     assert client.get('/api/ticket/orders/not-found', headers=auth).status_code == 404
-    assert client.post(f'/api/ticket/orders/{first_order}/cancel', headers=auth, json={'reason': 'test'}).status_code == 404
+    assert client.post(f'/api/ticket/orders/{first_order}/cancel', headers=auth, json={'reason': 'test'}).status_code == 403
+
+
+def test_admin_demo_order_actions_follow_status_and_are_audited(client):
+    from sqlalchemy import select
+    customer_login = signup(client, 'order-action-customer')
+    shipped_id = client.get('/api/customer/user/orders', headers=headers(customer_login)).json()[0]['orderId']
+    seed_order(customer_login['userId'], 'ORDER-PENDING')
+    with SessionLocal() as db:
+        db.get(Order, 'ORDER-PENDING').status = 'PENDING_SHIPMENT'
+        account = AdminAccount(id='ADM-order-edit', username='order-editor', password_hash='unused',
+                               nickname='主管', role='ADMIN', enabled=True, session_epoch=0)
+        db.add(account)
+        db.commit()
+        token = admin_security.issue_admin_token(account)
+    auth = {'Authorization': token}
+    assert 'user-order:edit' in client.get('/api/auth/permissions', headers=auth).json()['data']
+    change = f'/api/ticket/orders/{shipped_id}/modify-address'
+    assert client.post(change, headers=auth, json={'newAddress': '  '}).status_code == 400
+    assert client.post(change, headers=auth, json={'newAddress': ' 示例地址 '}).status_code == 200
+    assert client.post(change, headers=auth, json={'newAddress': '示例地址'}).status_code == 200
+    assert client.get(f'/api/customer/user/orders/{shipped_id}', headers=headers(customer_login)).json()['receiverAddr'] == '示例地址'
+    assert client.post(f'/api/ticket/orders/{shipped_id}/cancel', headers=auth, json={'reason': '已发货'}).status_code == 409
+    assert client.post('/api/ticket/orders/ORDER-PENDING/cancel', headers=auth, json={'reason': '测试取消'}).status_code == 200
+    assert client.get('/api/customer/user/orders/ORDER-PENDING', headers=headers(customer_login)).json()['status'] == '已取消'
+    assert client.post('/api/ticket/orders/ORDER-PENDING/cancel', headers=auth, json={'reason': '测试取消'}).status_code == 409
+    assert client.post('/api/ticket/orders/ORDER-PENDING/modify-address', headers=auth,
+                       json={'newAddress': '新地址'}).status_code == 409
+    assert client.post('/api/ticket/orders/missing/cancel', headers=auth, json={}).status_code == 404
+    with SessionLocal() as db:
+        rows = db.scalars(select(OrderActionAudit).order_by(OrderActionAudit.id)).all()
+        assert [(row.order_id, row.admin_id, row.action, row.note) for row in rows] == [
+            (shipped_id, 'ADM-order-edit', 'MODIFY_ADDRESS', None),
+            ('ORDER-PENDING', 'ADM-order-edit', 'CANCEL', '测试取消')]
+        assert db.get(Order, 'ORDER-PENDING').status == 'CANCELLED'
+
+
+def test_admin_order_mutation_rolls_back_if_audit_cannot_be_recorded(client, monkeypatch):
+    from app import admin_orders
+    login = signup(client, 'order-rollback-customer')
+    order_id = client.get('/api/customer/user/orders', headers=headers(login)).json()[0]['orderId']
+    with SessionLocal() as db:
+        account = AdminAccount(id='ADM-order-rollback', username='order-rollback', password_hash='unused',
+                               nickname='主管', role='ADMIN', enabled=True, session_epoch=0)
+        db.add(account)
+        db.commit()
+        token = admin_security.issue_admin_token(account)
+    def fail_time():
+        raise RuntimeError('simulated audit failure')
+    monkeypatch.setattr(admin_orders, 'now_ms', fail_time)
+    with pytest.raises(RuntimeError, match='simulated audit failure'):
+        client.post(f'/api/ticket/orders/{order_id}/modify-address', headers={'Authorization': token},
+                    json={'newAddress': '不能保存的地址'})
+    with SessionLocal() as db:
+        assert db.get(Order, order_id).receiver_addr is None

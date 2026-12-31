@@ -31,9 +31,12 @@ def csat_view(s: CsatSurvey) -> dict:
             'answered': answered, 'satisfied': answered and s.score >= 4}
 
 
+STATUS_LABELS = {'UNPAID': '待支付', 'PAID': '已支付', 'PENDING_SHIPMENT': '待发货',
+                 'SHIPPED': '已发货', 'DELIVERED': '已签收', 'CANCELLED': '已取消', 'REFUNDED': '已退款'}
+
 def order_view(o: Order) -> dict:
     return {'orderId': o.id, 'productId': 'DEMO-PRODUCT', 'productName': o.product_name,
-            'amount': o.amount, 'status': o.status, 'receiverAddr': '演示订单',
+            'amount': o.amount, 'status': STATUS_LABELS.get(o.status, o.status), 'receiverAddr': o.receiver_addr,
             'logisticsTrace': '演示数据，无真实物流信息', 'createdAtMs': o.created_at_ms}
 
 

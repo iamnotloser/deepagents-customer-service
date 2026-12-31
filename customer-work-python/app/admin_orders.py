@@ -1,23 +1,25 @@
 """Read-only order directory for the local, single-tenant demo data source."""
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from .admin import result
 from .admin_tickets import require
+from .customer import now_ms
 from .db import get_db
-from .models import AdminAccount, Order, User
+from .models import AdminAccount, Order, OrderActionAudit, User
+from .presentation import STATUS_LABELS
 
 router = APIRouter(prefix='/api/ticket/orders')
-STATUS_LABELS = {'UNPAID': '待支付', 'PAID': '已支付', 'PENDING_SHIPMENT': '待发货',
-                 'SHIPPED': '已发货', 'DELIVERED': '已签收', 'CANCELLED': '已取消', 'REFUNDED': '已退款'}
+
 
 
 def order_view(order: Order, username: str | None) -> dict:
     return {'orderId': order.id, 'userId': order.user_id, 'username': username,
             'productId': 'DEMO-PRODUCT', 'productName': order.product_name,
             'amount': order.amount, 'status': STATUS_LABELS.get(order.status, order.status),
-            'receiverAddr': None, 'createdAtMs': order.created_at_ms}
+            'receiverAddr': order.receiver_addr, 'createdAtMs': order.created_at_ms}
 
 
 @router.get('/page')
@@ -49,3 +51,53 @@ def detail(order_id: str, _account: AdminAccount = Depends(require('user-order:v
     if not row:
         raise HTTPException(404, '订单不存在')
     return result({**order_view(row[0], row[1]), 'logisticsTrace': None})
+
+
+class AddressInput(BaseModel):
+    newAddress: str = Field(min_length=1, max_length=500)
+
+
+class CancelInput(BaseModel):
+    reason: str | None = Field(default=None, max_length=500)
+
+
+CANCELLABLE = ('UNPAID', 'PAID', 'PENDING_SHIPMENT', '待支付', '已支付', '待发货')
+ADDRESS_EDITABLE = (*CANCELLABLE, 'SHIPPED', '已发货')
+
+
+@router.post('/{order_id}/modify-address')
+def modify_address(order_id: str, data: AddressInput,
+                   account: AdminAccount = Depends(require('user-order:edit')), db: Session = Depends(get_db)):
+    address = data.newAddress.strip()
+    if not address:
+        raise HTTPException(400, '请填写收货地址')
+    order = db.scalar(select(Order).where(Order.id == order_id).with_for_update())
+    if not order:
+        raise HTTPException(404, '订单不存在')
+    if order.receiver_addr == address:
+        return result(None)
+    changed = db.execute(update(Order).where(Order.id == order_id, Order.status.in_(ADDRESS_EDITABLE))
+                         .values(receiver_addr=address), execution_options={'synchronize_session': False})
+    if changed.rowcount != 1:
+        db.rollback()
+        raise HTTPException(409, '订单状态不允许修改地址')
+    db.add(OrderActionAudit(order_id=order_id, admin_id=account.id, action='MODIFY_ADDRESS',
+                            note=None, created_at_ms=now_ms()))
+    db.commit()
+    return result(None)
+
+
+@router.post('/{order_id}/cancel')
+def cancel_order(order_id: str, data: CancelInput | None = None,
+                 account: AdminAccount = Depends(require('user-order:edit')), db: Session = Depends(get_db)):
+    reason = (data.reason or '').strip() if data else ''
+    changed = db.execute(update(Order).where(Order.id == order_id, Order.status.in_(CANCELLABLE))
+                         .values(status='CANCELLED'), execution_options={'synchronize_session': False})
+    if changed.rowcount == 1:
+        db.add(OrderActionAudit(order_id=order_id, admin_id=account.id, action='CANCEL',
+                                note=reason or None, created_at_ms=now_ms()))
+        db.commit()
+        return result(None)
+    if not db.get(Order, order_id):
+        raise HTTPException(404, '订单不存在')
+    raise HTTPException(409, '订单状态不允许取消')
