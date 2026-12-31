@@ -2639,3 +2639,63 @@ def test_attachment_parser_internal_error_does_not_leak_private_details(client, 
     assert response.status_code == 200
     assert response.json()['parseStatus'] == 'FAILED' and response.json()['errorMessage'] == 'parser failed'
     assert 'private' not in response.text and 'private' not in caplog.text
+
+
+def make_docx_fixture(document: bytes, *, duplicate=False) -> bytes:
+    from io import BytesIO
+    from zipfile import ZIP_DEFLATED, ZipFile
+    import warnings
+    output = BytesIO()
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', UserWarning)
+        with ZipFile(output, 'w', ZIP_DEFLATED) as archive:
+            archive.writestr('[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+            archive.writestr('word/document.xml', document)
+            if duplicate:
+                archive.writestr('word/document.xml', document)
+    return output.getvalue()
+
+
+def test_docx_attachment_extracts_text_and_marks_truncation(client):
+    owner = signup(client, 'docx-extract-user')
+    prefix = b'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+    suffix = b'</w:body></w:document>'
+    document = (prefix + '<w:p><w:r><w:t>第一段 &amp; 内容</w:t><w:tab/><w:t>末尾</w:t></w:r></w:p>'
+                '<w:p><w:r><w:t>第二段</w:t></w:r></w:p>'.encode('utf-8') + suffix)
+    response = client.post('/api/customer/attachment', headers=headers(owner),
+                           files={'file': ('note.docx', make_docx_fixture(document), 'application/octet-stream')})
+    assert response.status_code == 200 and response.json()['parseStatus'] == 'SUCCESS'
+    assert response.json()['content'] == '第一段 & 内容\t末尾\n第二段'
+    long_document = prefix + b'<w:p><w:r><w:t>' + b'A' * attachments.MAX_PARSED_CHARS + b' ' * 10 + b'</w:t></w:r></w:p>' + suffix
+    response = client.post('/api/customer/attachment', headers=headers(owner),
+                           files={'file': ('long.docx', make_docx_fixture(long_document), 'application/octet-stream')})
+    assert response.json()['parseStatus'] == 'SUCCESS'
+    assert response.json()['content'] == 'A' * attachments.MAX_PARSED_CHARS + attachments.TRUNCATED_SUFFIX
+
+
+def test_docx_attachment_rejects_unsafe_or_unbounded_parts(client, monkeypatch):
+    from app import ooxml
+    owner = signup(client, 'docx-unsafe-user')
+    prefix = b'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+    suffix = b'</w:body></w:document>'
+    unsafe = (b'<!DOCTYPE w:document [<!ENTITY x "PRIVATE-ENTITY">]>' + prefix +
+              b'<w:p><w:r><w:t>&x;</w:t></w:r></w:p>' + suffix)
+    def upload(data):
+        return client.post('/api/customer/attachment', headers=headers(owner),
+                           files={'file': ('unsafe.docx', data, 'application/octet-stream')})
+    utf16_unsafe = unsafe.decode('ascii').encode('utf-16')
+    nested = prefix + b'<w:p>' * 130 + b'text' + b'</w:p>' * 130 + suffix
+    for payload in [b'not a zip', make_docx_fixture(unsafe), make_docx_fixture(utf16_unsafe),
+                    make_docx_fixture(nested), make_docx_fixture(prefix + suffix, duplicate=True)]:
+        response = upload(payload)
+        assert response.status_code == 200 and response.json()['parseStatus'] == 'FAILED'
+        assert 'PRIVATE-ENTITY' not in response.text
+    empty = upload(make_docx_fixture(prefix + suffix))
+    assert empty.json()['parseStatus'] == 'FAILED' and '未提取到文本' in empty.json()['errorMessage']
+    with monkeypatch.context() as limited:
+        limited.setattr(ooxml, 'MAX_TOTAL_UNCOMPRESSED', 100)
+        bomb = upload(make_docx_fixture(prefix + b'<w:p><w:r><w:t>' + b'A' * 200 + b'</w:t></w:r></w:p>' + suffix))
+        assert bomb.json()['parseStatus'] == 'FAILED' and '解压后超过' in bomb.json()['errorMessage']
+    monkeypatch.setattr(ooxml, 'MAX_DOCUMENT_XML', 100)
+    oversized = upload(make_docx_fixture(prefix + b'<w:p><w:r><w:t>' + b'A' * 101 + b'</w:t></w:r></w:p>' + suffix))
+    assert oversized.json()['parseStatus'] == 'FAILED' and '超过大小限制' in oversized.json()['errorMessage']

@@ -753,3 +753,22 @@ for (const width of [390, 1440]) {
     expect(fixture.unexpected).toEqual([])
   })
 }
+
+for (const width of [390, 1440]) {
+  test(`DOCX 模拟解析结果在 ${width}px 客户端作为附件发送`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    const fixture = await installConversation(page)
+    await page.route('**/api/customer/attachment', route => route.fulfill({ json: {
+      id: 'docx-fixture', fileName: '报告.docx', content: '演示文档正文', parseStatus: 'SUCCESS', errorMessage: null,
+    } }))
+    await page.getByLabel('消息内容').fill('请查看报告')
+    await page.locator('input[type="file"]').setInputFiles({ name: '报告.docx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: Buffer.from('fixture') })
+    await expect(page.locator('.attachment-chips')).toContainText('报告.docx')
+    await page.getByRole('button', { name: '发送', exact: true }).click()
+    await expect.poll(() => fixture.commands.length).toBe(1)
+    expect(fixture.commands[0]!.content).toContain('报告.docx')
+    expect(fixture.commands[0]!.content).toContain('演示文档正文')
+    expect(fixture.unexpected).toEqual([])
+  })
+}

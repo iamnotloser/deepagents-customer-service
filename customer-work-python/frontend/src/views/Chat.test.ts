@@ -467,6 +467,17 @@ describe('Chat', () => {
     wrapper.unmount()
   })
 
+  it('DOCX 正文解析成功后随消息发送', async () => {
+    uploadAttachmentMock.mockResolvedValueOnce({ id: 'docx-1', parseStatus: 'SUCCESS', content: '报告正文' })
+    const wrapper = await mountReadyChat()
+    await wrapper.findComponent(UploaderStub).props('afterRead')!({ file: new File(['docx'], '报告.docx') })
+    await flushPromises()
+    await wrapper.get('.send-button').trigger('click')
+    const command = sendMock.mock.calls[0][0].data
+    expect(command.content).toContain('报告.docx')
+    expect(command.content).toContain('报告正文')
+    wrapper.unmount()
+  })
   it('只有已解析附件也可以发送，回执到达后才移除附件', async () => {
     uploadAttachmentMock.mockResolvedValueOnce({ id: 'attachment-1', parseStatus: 'SUCCESS', content: '发票正文' })
     const wrapper = await mountReadyChat()
