@@ -11,7 +11,7 @@ from . import connections
 from .config import settings
 from .customer import new_id, now_ms
 from .db import get_db
-from .models import ApprovalRequest, Message, Order, Ticket, TicketEvent
+from .models import AfterSalesRequest, ApprovalRequest, Message, Order, Ticket, TicketEvent
 from .presentation import event_view, message_view, ticket_view
 
 router = APIRouter(prefix='/api/support')
@@ -62,8 +62,6 @@ def decide_refund_for(approval_id: str, decision: str, data: ApprovalDecision, o
     item = db.get(ApprovalRequest, approval_id)
     if item is None or item.type != 'REFUND':
         raise HTTPException(404, '审批单不存在')
-    if item.refund_no is not None:
-        raise HTTPException(503, '关联售后工单的审批回写尚未接入')
     note = data.note.strip()
     if decision == 'deny' and not note:
         raise HTTPException(400, '请填写拒绝原因')
@@ -73,16 +71,32 @@ def decide_refund_for(approval_id: str, decision: str, data: ApprovalDecision, o
                                 .where(Ticket.session_id == item.session_id, Order.id == item.order_id))
         if owner_order is None:
             raise HTTPException(409, '订单不存在或不属于该会话用户，无法放行')
+    linked = None
+    if item.refund_no is not None:
+        linked = db.scalar(select(AfterSalesRequest).where(AfterSalesRequest.refund_no == item.refund_no).with_for_update())
+        if not linked or linked.type != 'REFUND' or linked.order_id != item.order_id:
+            raise HTTPException(409, '关联售后申请不存在或订单不一致')
+        if linked.status != 'PENDING':
+            raise HTTPException(409, '关联售后申请状态已变化')
+    timestamp = now_ms()
     execution = ({'execution_status': 'EXECUTE_FAILED', 'execution_attempts': 1,
                   'execution_failure_reason': '未配置退款执行器'} if decision == 'approve' else {})
     result = db.execute(update(ApprovalRequest).where(ApprovalRequest.id == approval_id,
                         ApprovalRequest.type == 'REFUND', ApprovalRequest.status == 'PENDING')
                         .values(status='APPROVED' if decision == 'approve' else 'DENIED',
-                                operator=operator, decision_note=note or None, decided_at_ms=now_ms(), **execution),
+                                operator=operator, decision_note=note or None, decided_at_ms=timestamp, **execution),
                         execution_options={'synchronize_session': False})
     if result.rowcount != 1:
         db.rollback()
         raise HTTPException(409, '审批单已处理')
+    if linked:
+        changed = db.execute(update(AfterSalesRequest).where(AfterSalesRequest.refund_no == linked.refund_no,
+            AfterSalesRequest.status == 'PENDING').values(status='APPROVED' if decision == 'approve' else 'DENIED',
+            operator=operator, handle_note=(note[:500] or None), handled_at_ms=timestamp),
+            execution_options={'synchronize_session': False})
+        if changed.rowcount != 1:
+            db.rollback()
+            raise HTTPException(409, '关联售后申请状态已变化')
     db.commit()
     db.refresh(item)
     return approval_view(item)

@@ -2,6 +2,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import exists, func, select, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from . import support
@@ -87,32 +88,56 @@ def deny(approval_id: str, data: ApprovalNote, account: AdminAccount = Depends(r
 def confirm_execution(approval_id: str, account: AdminAccount = Depends(require('after-sales:approve')),
                       db: Session = Depends(get_db)):
     item = get_refund(db, approval_id)
-    if item.refund_no is not None:
-        raise HTTPException(503, '关联售后工单尚未接入，不能登记付款')
     # Record the human-confirmed external outcome; this endpoint never calls a payment provider.
     updated = db.execute(update(ApprovalRequest).where(
-        ApprovalRequest.id == approval_id, ApprovalRequest.type == 'REFUND', ApprovalRequest.refund_no.is_(None),
+        ApprovalRequest.id == approval_id, ApprovalRequest.type == 'REFUND',
         ApprovalRequest.status == 'APPROVED', ApprovalRequest.execution_status.in_(['NOT_APPLICABLE', 'EXECUTE_FAILED'])
     ).values(execution_status='EXECUTED', execution_failure_reason=None,
              execution_attempts=ApprovalRequest.execution_attempts + 1, executed_by=account.id,
-             executed_at_ms=now_ms(), write_back_status='NONE'), execution_options={'synchronize_session': False})
+             executed_at_ms=now_ms(), write_back_status='PENDING' if item.refund_no else 'NONE'),
+             execution_options={'synchronize_session': False})
     if updated.rowcount != 1:
         db.rollback()
         raise HTTPException(409, '审批状态不允许登记付款')
     db.commit()
     db.refresh(item)
+    if item.refund_no:
+        try:
+            item = sync_linked(approval_id, db)
+        except (HTTPException, SQLAlchemyError):
+            # The external payment was already confirmed; never roll that fact back on writeback failure.
+            db.rollback()
+            item = get_refund(db, approval_id)
     return result(approval_view(item))
+
+
+def sync_linked(approval_id: str, db: Session) -> ApprovalRequest:
+    item = db.scalar(select(ApprovalRequest).where(ApprovalRequest.id == approval_id,
+                     ApprovalRequest.type == 'REFUND').with_for_update())
+    if not item:
+        raise HTTPException(404, '退款审批单不存在')
+    if item.execution_status != 'EXECUTED':
+        raise HTTPException(409, '付款尚未登记')
+    if not item.refund_no or item.write_back_status == 'SYNCED':
+        return item
+    linked = db.scalar(select(AfterSalesRequest).where(AfterSalesRequest.refund_no == item.refund_no).with_for_update())
+    if not linked or linked.type != 'REFUND' or linked.order_id != item.order_id:
+        raise HTTPException(409, '关联售后申请不存在或订单不一致')
+    if linked.status == 'APPROVED':
+        linked.status, linked.operator, linked.handle_note, linked.handled_at_ms = (
+            'COMPLETED', item.executed_by, '人工登记款项已付出', now_ms())
+    elif linked.status != 'COMPLETED':
+        raise HTTPException(409, '售后申请状态与付款结果不一致')
+    item.write_back_status = 'SYNCED'
+    db.commit()
+    db.refresh(item)
+    return item
 
 
 @router.post('/approvals/{approval_id}/sync')
 def sync(approval_id: str, _account: AdminAccount = Depends(require('after-sales:approve')),
          db: Session = Depends(get_db)):
-    item = get_refund(db, approval_id)
-    if item.execution_status != 'EXECUTED':
-        raise HTTPException(409, '付款尚未登记')
-    if item.write_back_status == 'PENDING' or item.refund_no is not None:
-        raise HTTPException(503, '关联售后工单尚未接入，不能同步')
-    return result(approval_view(item))
+    return result(approval_view(sync_linked(approval_id, db)))
 
 
 def request_view(item: AfterSalesRequest, approval_id: str | None) -> dict:
@@ -169,7 +194,7 @@ def transition_request(refund_no: str, action: str, data: ApprovalNote | None, a
     note = (data.note or '').strip() if data else ''
     if action == 'deny' and not note:
         raise HTTPException(400, '请填写拒绝原因')
-    item = db.get(AfterSalesRequest, refund_no)
+    item = db.scalar(select(AfterSalesRequest).where(AfterSalesRequest.refund_no == refund_no).with_for_update())
     if not item:
         raise HTTPException(404, '售后申请不存在')
     changed = db.execute(update(AfterSalesRequest).where(AfterSalesRequest.refund_no == refund_no,

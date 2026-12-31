@@ -173,7 +173,7 @@ class ApprovalRequest(Base):
     execution_status: Mapped[str] = mapped_column(String(20), default='NOT_APPLICABLE')
     execution_failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     execution_attempts: Mapped[int] = mapped_column(Integer, default=0)
-    refund_no: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    refund_no: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
     executed_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
     executed_at_ms: Mapped[int] = mapped_column(BigInteger, default=0)
     write_back_status: Mapped[str] = mapped_column(String(16), default='NONE')

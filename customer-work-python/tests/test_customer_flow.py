@@ -17,10 +17,10 @@ os.environ['AVATAR_DIR'] = TEST_AVATAR_DIR.as_posix()
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from starlette.websockets import WebSocketDisconnect
 
-from app import admin, admin_security, agent, attachments, avatars, customer
+from app import admin, admin_after_sales, admin_security, agent, attachments, avatars, customer
 from app.admin_captcha import CaptchaStore
 from app.db import Base, SessionLocal, engine
 from app.main import app
@@ -520,7 +520,7 @@ def test_admin_after_sales_approval_and_manual_recording(client):
         assert saved.executed_by == 'ADM-refund' and saved.executed_at_ms > 0 and saved.write_back_status == 'NONE'
 
 
-def test_admin_refuses_payment_record_when_linked_after_sales_is_unavailable(client):
+def test_manual_payment_fact_is_preserved_when_linked_order_is_missing(client):
     with SessionLocal() as db:
         manager = AdminAccount(id='ADM-link', username='refund-link', password_hash=passwords.hash('long-password-link'),
                                nickname='审批人', role='ADMIN', enabled=True, session_epoch=0)
@@ -531,10 +531,13 @@ def test_admin_refuses_payment_record_when_linked_after_sales_is_unavailable(cli
         db.commit()
         auth = {'Authorization': admin_security.issue_admin_token(manager)}
     path = '/api/ticket/after-sales/approvals/AP-linked'
-    assert client.post(path + '/confirm-execution', headers=auth).status_code == 503
+    recorded = client.post(path + '/confirm-execution', headers=auth)
+    assert recorded.status_code == 200
+    assert recorded.json()['data']['executionStatus'] == 'EXECUTED'
+    assert recorded.json()['data']['writeBackStatus'] == 'PENDING'
     assert client.post(path + '/sync', headers=auth).status_code == 409
     with SessionLocal() as db:
-        assert db.get(ApprovalRequest, 'AP-linked').execution_status == 'EXECUTE_FAILED'
+        assert db.get(ApprovalRequest, 'AP-linked').execution_status == 'EXECUTED'
 
 
 def test_after_sales_requests_and_invoices_follow_state_and_permissions(client):
@@ -566,7 +569,7 @@ def test_after_sales_requests_and_invoices_follow_state_and_permissions(client):
     assert rows['total'] == 1 and rows['items'][0]['approvalId'] == 'AP-linked-sales'
     assert client.post(root + '/requests/RT-1/approve', headers=reader, json={}).status_code == 403
     assert client.post(root + '/requests/RF-1/approve', headers=auth, json={}).status_code == 409
-    assert client.post(root + '/approvals/AP-linked-sales/approve', headers=auth, json={}).status_code == 503
+    assert client.post(root + '/approvals/AP-linked-sales/approve', headers=auth, json={}).status_code == 409
     assert client.post(root + '/requests/RT-1/deny', headers=auth, json={'note': ' '}).status_code == 400
     approved = client.post(root + '/requests/RT-1/approve', headers=auth, json={'note': '确认退货'})
     assert approved.status_code == 200 and approved.json()['data']['status'] == 'APPROVED'
@@ -582,6 +585,84 @@ def test_after_sales_requests_and_invoices_follow_state_and_permissions(client):
     assert client.post(f'{root}/invoices/{denied_id}/reject', headers=auth, json={'note': ''}).status_code == 400
     assert client.post(f'{root}/invoices/{denied_id}/reject', headers=auth, json={'note': '资料不全'}).json()['data']['status'] == 'REJECTED'
     assert client.get(root + '/summary', headers=auth).json()['data'] == {'approvals': 1, 'requests': 0, 'invoices': 0}
+
+
+def test_linked_refund_decisions_and_retryable_writeback(client, monkeypatch):
+    owner = signup(client, 'linked-refund-owner')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    seed_order(owner['userId'], '20260617001')
+    with SessionLocal() as db:
+        manager = AdminAccount(id='ADM-linked', username='linked-manager', password_hash=passwords.hash('test-password-linked'),
+                               nickname='审批人', role='ADMIN', enabled=True, session_epoch=0)
+        db.add(manager)
+        for i in range(1, 4):
+            db.add(AfterSalesRequest(refund_no=f'RF-{i}', order_id='20260617001', type='REFUND',
+                                     status='PENDING', reason='测试退款', created_at_ms=i, handled_at_ms=0))
+            db.add(ApprovalRequest(id=f'AP-linked-{i}', type='REFUND', session_id=session['sessionId'],
+                                   order_id='20260617001', refund_no=f'RF-{i}', reason='测试退款',
+                                   status='PENDING', created_at_ms=i))
+        db.commit()
+        auth = {'Authorization': admin_security.issue_admin_token(manager)}
+        db.add(ApprovalRequest(id='AP-duplicate', type='REFUND', session_id=session['sessionId'],
+                               order_id='20260617001', refund_no='RF-1', status='PENDING', created_at_ms=9))
+        with pytest.raises(IntegrityError):
+            db.commit()
+        db.rollback()
+    root = '/api/ticket/after-sales'
+    first = root + '/approvals/AP-linked-1'
+    assert client.post(root + '/requests/RF-1/approve', headers=auth, json={}).status_code == 409
+    approved = client.post(first + '/approve', headers=auth, json={'note': '核对通过'})
+    assert approved.status_code == 200 and approved.json()['data']['executionStatus'] == 'EXECUTE_FAILED'
+    with SessionLocal() as db:
+        linked = db.get(AfterSalesRequest, 'RF-1')
+        assert linked.status == 'APPROVED' and linked.operator == 'ADM-linked' and linked.handle_note == '核对通过'
+    paid = client.post(first + '/confirm-execution', headers=auth)
+    assert paid.json()['data']['executionStatus'] == 'EXECUTED' and paid.json()['data']['writeBackStatus'] == 'SYNCED'
+    assert client.post(first + '/confirm-execution', headers=auth).status_code == 409
+    assert client.post(first + '/sync', headers=auth).json()['data']['writeBackStatus'] == 'SYNCED'
+    with SessionLocal() as db:
+        assert db.get(AfterSalesRequest, 'RF-1').status == 'COMPLETED'
+        assert db.get(Order, '20260617001').status == 'SHIPPED'
+    second = root + '/approvals/AP-linked-2'
+    assert client.post(second + '/deny', headers=auth, json={'note': '不符合条件'}).status_code == 200
+    with SessionLocal() as db:
+        assert db.get(AfterSalesRequest, 'RF-2').status == 'DENIED'
+    third = root + '/approvals/AP-linked-3'
+    assert client.post(third + '/approve', headers=auth, json={}).status_code == 200
+    with monkeypatch.context() as patch:
+        def writeback_failed(*_args):
+            raise SQLAlchemyError('simulated writeback failure')
+        patch.setattr(admin_after_sales, 'sync_linked', writeback_failed)
+        pending = client.post(third + '/confirm-execution', headers=auth)
+    assert pending.status_code == 200
+    assert pending.json()['data']['executionStatus'] == 'EXECUTED'
+    assert pending.json()['data']['writeBackStatus'] == 'PENDING'
+    assert client.get(root + '/approvals', headers=auth, params={'status': 'WRITE_BACK_PENDING'}).json()['data']['total'] == 1
+    assert client.post(third + '/confirm-execution', headers=auth).status_code == 409
+    synced = client.post(third + '/sync', headers=auth)
+    assert synced.status_code == 200 and synced.json()['data']['writeBackStatus'] == 'SYNCED'
+    with SessionLocal() as db:
+        assert db.get(AfterSalesRequest, 'RF-3').status == 'COMPLETED'
+
+
+def test_linked_refund_conflicting_state_leaves_approval_undecided(client):
+    owner = signup(client, 'linked-conflict-owner')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    seed_order(owner['userId'], '20260617002')
+    with SessionLocal() as db:
+        manager = AdminAccount(id='ADM-conflict', username='linked-conflict', password_hash=passwords.hash('test-password-conflict'),
+                               nickname='审批人', role='ADMIN', enabled=True, session_epoch=0)
+        db.add_all([manager, AfterSalesRequest(refund_no='RF-conflict', order_id='20260617002', type='REFUND',
+                    status='COMPLETED', created_at_ms=1, handled_at_ms=0),
+                    ApprovalRequest(id='AP-conflict', type='REFUND', session_id=session['sessionId'],
+                    order_id='20260617002', refund_no='RF-conflict', status='PENDING', created_at_ms=1)])
+        db.commit()
+        auth = {'Authorization': admin_security.issue_admin_token(manager)}
+    path = '/api/ticket/after-sales/approvals/AP-conflict/approve'
+    assert client.post(path, headers=auth, json={}).status_code == 409
+    with SessionLocal() as db:
+        assert db.get(ApprovalRequest, 'AP-conflict').status == 'PENDING'
+        assert db.get(AfterSalesRequest, 'RF-conflict').status == 'COMPLETED'
 
 
 def test_support_refund_rejects_foreign_order_and_records_denial(client):

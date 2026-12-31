@@ -22,6 +22,8 @@ def test_admin_migration_upgrade_and_downgrade(tmp_path):
         assert 'actor_id' in {row[1] for row in connection.execute('PRAGMA table_info(ticket_events)')}
         assert connection.execute("SELECT name FROM sqlite_master WHERE name='after_sales_requests'").fetchone()
         assert connection.execute("SELECT name FROM sqlite_master WHERE name='invoice_requests'").fetchone()
+        indexes = {row[1]: row[2] for row in connection.execute('PRAGMA index_list(approval_requests)')}
+        assert indexes['ix_approval_requests_refund_no'] == 1
         assert connection.execute('SELECT count(*) FROM admin_accounts').fetchone()[0] == 0
     alembic('downgrade', '9a3f4c7b2e11')
     with sqlite3.connect(database) as connection:

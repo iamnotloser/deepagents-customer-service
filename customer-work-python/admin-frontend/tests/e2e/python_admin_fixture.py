@@ -30,7 +30,9 @@ with SessionLocal() as db:
                   priority='NORMAL', status='WAITING_AGENT', created_at_ms=1700000000000, updated_at_ms=1700000000000))
     db.add(Order(id='20260615001', user_id='U-test', product_name='联调演示订单', amount='99.00',
                  status='SHIPPED', created_at_ms=1700000000000))
-    db.add(ApprovalRequest(id='AP-test', type='REFUND', session_id='S-test', order_id='20260615001',
+    db.add(AfterSalesRequest(refund_no='RF-linked-test', order_id='20260615001', type='REFUND', status='PENDING',
+                             reason='联调测试原因', created_at_ms=1700000000002, handled_at_ms=0))
+    db.add(ApprovalRequest(id='AP-test', type='REFUND', session_id='S-test', order_id='20260615001', refund_no='RF-linked-test',
                            reason='联调测试原因', status='PENDING', created_at_ms=1700000000002,
                            decided_at_ms=0, execution_status='NOT_APPLICABLE', execution_attempts=0))
     db.add(AfterSalesRequest(refund_no='RT-test', order_id='20260615001', type='RETURN', status='PENDING',
