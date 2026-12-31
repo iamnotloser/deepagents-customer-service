@@ -9,6 +9,7 @@ import { useAuthStore } from '@/store/auth'
 import { useTicketReplies } from '@/store/ticketReplies'
 import { WsClient } from '@/utils/ws'
 import TicketChatPanel from './components/TicketChatPanel.vue'
+import ComplaintPanel from './components/ComplaintPanel.vue'
 import PageContextHeader from '@/layouts/PageContextHeader.vue'
 import {
   CATEGORY_LABELS,
@@ -20,6 +21,8 @@ import {
 } from '@/types/ticket'
 
 const auth = useAuthStore()
+const complaintsOpen = ref(false)
+watch([() => auth.loginGeneration, () => auth.token], () => { complaintsOpen.value = false }, { flush: 'sync' })
 const router = useRouter()
 const replies = useTicketReplies()
 const { loading, loadError, list, total, query, loadList, handleSearch } = usePagedList<
@@ -201,11 +204,15 @@ onScopeDispose(() => {
     <header class="desk-header">
       <PageContextHeader />
       <div class="desk-connection">
+        <el-button text @click="complaintsOpen = true">投诉处理</el-button>
         <span class="connection-dot" :class="{ connected }"></span
         ><span>{{ connected ? '实时在线' : '实时连接暂未建立' }}</span
         ><el-button :loading="connecting" text @click="setupWs">重新连接</el-button>
       </div>
     </header>
+    <el-drawer v-model="complaintsOpen" title="投诉处理" size="min(100%, 1000px)" destroy-on-close>
+      <ComplaintPanel v-if="complaintsOpen" />
+    </el-drawer>
     <div v-if="credentialError" class="credential-error" role="status">{{ credentialError }}</div>
     <div class="desk-grid">
       <aside class="ticket-queue" aria-label="工单队列">

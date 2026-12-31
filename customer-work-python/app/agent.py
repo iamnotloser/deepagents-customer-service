@@ -6,7 +6,8 @@ from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from sqlalchemy import select
 
-from .agent_tools import (customer_application_tools, customer_logistics_tool, customer_order_tool,
+from .agent_tools import (customer_application_tools, customer_complaint_query_tool, customer_complaint_submit_tool,
+                          customer_logistics_tool, customer_order_tool,
                           customer_price_protection_tool, customer_progress_tool)
 from .config import settings
 from .db import SessionLocal
@@ -52,9 +53,11 @@ async def answer(user_id: str, history: list[dict], session_id: str = '', messag
     model = ChatOpenAI(model=settings.model, base_url=settings.model_base_url,
                        api_key=settings.model_api_key, timeout=45, max_retries=1)
     tools = [get_my_orders, search_faq, recall_my_preferences, customer_progress_tool(user_id),
-             customer_price_protection_tool(user_id), customer_logistics_tool(user_id), customer_order_tool(user_id)]
+             customer_price_protection_tool(user_id), customer_logistics_tool(user_id), customer_order_tool(user_id),
+             customer_complaint_query_tool(user_id)]
     if session_id and message_id and user_token:
         tools.extend(customer_application_tools(user_id, session_id, message_id, user_token))
+        tools.append(customer_complaint_submit_tool(user_id, session_id, message_id, user_token))
     agent = create_deep_agent(
         model=model,
         tools=tools,

@@ -15,7 +15,7 @@ import uvicorn
 from app import admin_captcha
 from app.db import Base, SessionLocal, engine
 from app.main import app
-from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, CsatSurvey, InvoiceRequest, Message, ModelCallObservation, Order, SemanticCacheEntry, Ticket, User
+from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, Complaint, CsatSurvey, InvoiceRequest, Message, ModelCallObservation, Order, SemanticCacheEntry, Ticket, User
 from app.security import passwords
 
 # The deterministic challenge exists only inside this isolated test process.
@@ -66,6 +66,9 @@ with SessionLocal() as db:
                            hit_count=2, created_at_ms=current_ms - 700, last_hit_at_ms=current_ms - 200,
                            expires_at_ms=current_ms + 86_400_000),
     ])
+    db.commit()
+    db.add(Complaint(id='CP-integration', user_id='U-test', session_id='S-test', message_id='MSG-test',
+                     order_id='20260615001', content='联调投诉内容', status='PROCESSING', created_at_ms=current_ms))
     db.commit()
 
 uvicorn.run(app, host='127.0.0.1', port=port, log_level='warning')

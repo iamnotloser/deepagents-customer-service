@@ -107,6 +107,22 @@ class OrderActionAudit(Base):
     created_at_ms: Mapped[int] = mapped_column(BigInteger)
 
 
+class Complaint(Base):
+    """客户投诉和人工处理结果；登记与解决是两个独立状态。"""
+    __tablename__ = 'complaints'
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey('tickets.session_id'), index=True)
+    message_id: Mapped[str] = mapped_column(ForeignKey('messages.message_id'), unique=True)
+    order_id: Mapped[str | None] = mapped_column(ForeignKey('demo_orders.id'), nullable=True)
+    content: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), index=True)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+    handled_at_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    handled_by: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    resolution: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class Knowledge(Base):
     __tablename__ = 'knowledge_faq'
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

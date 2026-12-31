@@ -28,6 +28,7 @@ def test_admin_migration_upgrade_and_downgrade(tmp_path):
         assert {'session_id', 'message_id', 'status', 'input_tokens', 'output_tokens', 'total_tokens'} <= call_columns
         assert connection.execute("SELECT name FROM sqlite_master WHERE name='invoice_requests'").fetchone()
         assert connection.execute("SELECT name FROM sqlite_master WHERE name='semantic_cache_entries'").fetchone()
+        assert connection.execute("SELECT name FROM sqlite_master WHERE name='complaints'").fetchone()
         assert 'customer_request_key' in {row[1] for row in connection.execute('PRAGMA table_info(invoice_requests)')}
         invoice_indexes = {row[1]: row[2] for row in connection.execute('PRAGMA index_list(invoice_requests)')}
         assert invoice_indexes['ix_invoice_requests_customer_request_key'] == 1
@@ -38,7 +39,7 @@ def test_admin_migration_upgrade_and_downgrade(tmp_path):
     with sqlite3.connect(database) as connection:
         assert not connection.execute("SELECT name FROM sqlite_master WHERE name='admin_accounts'").fetchall()
         assert 'actor_id' not in {row[1] for row in connection.execute('PRAGMA table_info(ticket_events)')}
-        assert not connection.execute("SELECT name FROM sqlite_master WHERE name IN ('after_sales_requests','invoice_requests','semantic_cache_entries')").fetchall()
+        assert not connection.execute("SELECT name FROM sqlite_master WHERE name IN ('after_sales_requests','invoice_requests','semantic_cache_entries','complaints')").fetchall()
 
 
 def test_logistics_migration_preserves_existing_orders(tmp_path):

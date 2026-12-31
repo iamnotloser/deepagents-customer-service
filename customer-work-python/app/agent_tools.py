@@ -6,13 +6,89 @@ from fastapi import HTTPException
 from langchain_core.tools import tool
 from pydantic import ValidationError
 from sqlalchemy import select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from .customer_after_sales import InvoiceInput, RequestInput, create_invoice, create_request
 from .db import SessionLocal
-from .models import AfterSalesRequest, ApprovalRequest, InvoiceRequest, Message, Order, Ticket, User
+from .models import AfterSalesRequest, ApprovalRequest, Complaint, InvoiceRequest, Message, Order, Ticket, User
 from .presentation import STATUS_LABELS
 from .security import user_from_token
+from .customer import now_ms
+
+
+def customer_complaint_query_tool(user_id: str):
+    @tool
+    def query_complaint(complaint_id: str) -> str:
+        """查询本人投诉编号的真实处理状态和结果，不推测处理时限或通知。"""
+        complaint_id = complaint_id.strip()
+        try:
+            if not complaint_id or len(complaint_id) > 40:
+                raise ValueError('invalid complaint')
+            complaint_id.encode('utf-8')
+        except (ValueError, UnicodeEncodeError):
+            return json.dumps({'error': '投诉不存在或无权查看'}, ensure_ascii=False)
+        try:
+            with SessionLocal() as db:
+                item = db.scalar(select(Complaint).where(Complaint.id == complaint_id, Complaint.user_id == user_id))
+                if not item:
+                    return json.dumps({'error': '投诉不存在或无权查看'}, ensure_ascii=False)
+                return json.dumps({'id': item.id, 'status': item.status, 'resolution': item.resolution,
+                                   'note': '仅显示已登记的处理结果，不承诺处理时间或短信通知。'}, ensure_ascii=False)
+        except SQLAlchemyError:
+            return json.dumps({'error': '投诉查询暂时不可用，请稍后重试'}, ensure_ascii=False)
+    return query_complaint
+
+
+def customer_complaint_submit_tool(user_id: str, session_id: str, message_id: str, user_token: str):
+    @tool
+    def file_complaint(content: str, order_id: str = '') -> str:
+        """仅在客户明确要求登记投诉并提供投诉内容时调用。order_id 可留空；登记不代表已处理或通知。"""
+        content, order_id = content.strip(), order_id.strip()
+        if order_id == '无':
+            order_id = ''
+        try:
+            if not content or len(content) > 1000 or len(order_id) > 40:
+                raise ValueError('invalid complaint')
+            content.encode('utf-8')
+            order_id.encode('utf-8')
+        except (ValueError, UnicodeEncodeError):
+            return json.dumps({'error': '请提供有效的投诉内容及订单号'}, ensure_ascii=False)
+        complaint_id = 'CP-' + uuid5(NAMESPACE_URL, json.dumps(['complaint', session_id, message_id])).hex
+        try:
+            with SessionLocal() as db:
+                db.scalar(select(User).where(User.id == user_id).with_for_update())
+                user = user_from_token(db, user_token)
+                if user.id != user_id:
+                    raise HTTPException(401, '登录已失效')
+                ticket = db.scalar(select(Ticket).where(Ticket.session_id == session_id, Ticket.user_id == user_id).with_for_update())
+                message = db.scalar(select(Message.id).where(Message.message_id == message_id,
+                    Message.session_id == session_id, Message.sender_type == 'USER', Message.sender_id == user_id))
+                latest = db.scalar(select(Message.id).where(Message.session_id == session_id,
+                    Message.sender_type == 'USER').order_by(Message.id.desc()).limit(1))
+                if not ticket or ticket.status != 'AI_SERVING' or message is None or message != latest:
+                    raise HTTPException(409, '当前消息已失效或会话已转人工，不能登记投诉')
+                if order_id and not db.scalar(select(Order.id).where(Order.id == order_id, Order.user_id == user_id)):
+                    raise HTTPException(404, '订单不存在或无权办理')
+                existing = db.get(Complaint, complaint_id)
+                if existing:
+                    if (existing.user_id, existing.order_id, existing.content) != (user_id, order_id or None, content):
+                        raise HTTPException(409, '当前消息已用于登记其他投诉')
+                    return json.dumps({'id': existing.id, 'status': existing.status,
+                                       'note': '已登记投诉，处理进度以状态为准；不承诺处理时间或短信通知。'}, ensure_ascii=False)
+                item = Complaint(id=complaint_id, user_id=user_id, session_id=session_id, message_id=message_id,
+                                 order_id=order_id or None, content=content, status='PROCESSING', created_at_ms=now_ms())
+                db.add(item)
+                db.commit()
+                return json.dumps({'id': item.id, 'status': item.status,
+                                   'note': '已登记投诉，处理进度以状态为准；不承诺处理时间或短信通知。'}, ensure_ascii=False)
+        except HTTPException as error:
+            return json.dumps({'error': str(error.detail)}, ensure_ascii=False)
+        except IntegrityError:
+            # Do not guess whether an uncertain concurrent commit succeeded.
+            return json.dumps({'error': '投诉提交结果待核实，请查询投诉记录'}, ensure_ascii=False)
+        except SQLAlchemyError:
+            return json.dumps({'error': '投诉登记暂时不可用，请查询记录后再试'}, ensure_ascii=False)
+    return file_complaint
 
 
 def customer_order_tool(user_id: str):

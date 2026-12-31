@@ -2001,6 +2001,8 @@ def test_deep_agent_registers_authenticated_progress_tool(client, monkeypatch):
     assert 'check_price_protection' in [item.name for item in captured['tools']]
     assert 'query_order_logistics' in [item.name for item in captured['tools']]
     assert 'query_my_order' in [item.name for item in captured['tools']]
+    assert 'query_complaint' in [item.name for item in captured['tools']]
+    assert 'file_complaint' not in [item.name for item in captured['tools']]
     assert captured['history'][0]['content'] == '进度如何'
 
 
@@ -2510,6 +2512,84 @@ def test_admin_semantic_cache_board_scopes_and_eviction(client):
     assert any(child['path'] == '/ops/semantic-cache' for group in menu for child in group['children'])
     menu = client.get('/api/menu/routes', headers=agent_auth).json()['data']
     assert all(child['path'] != '/ops/semantic-cache' for group in menu for child in group['children'])
+
+
+def test_chat_agent_can_file_complaint_with_trusted_context(client, monkeypatch):
+    import json
+    from types import SimpleNamespace
+    owner = signup(client, 'complaint-chat')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    captured = {}
+    monkeypatch.setattr(agent, 'answer', ORIGINAL_AGENT_ANSWER)
+    monkeypatch.setattr(agent, 'settings', SimpleNamespace(model_base_url='https://example.invalid/v1',
+                                                            model='test-model', model_api_key='test-only-key'))
+    monkeypatch.setattr(agent, 'ChatOpenAI', lambda **kwargs: object())
+    class FakeAgent:
+        async def ainvoke(self, data, config):
+            file_tool = next(item for item in captured['tools'] if item.name == 'file_complaint')
+            captured['result'] = json.loads(file_tool.invoke({'content': '服务态度问题'}))
+            return {'messages': [SimpleNamespace(type='ai', tool_calls=[], text='投诉已登记，等待处理。')]}
+    def fake_create(**kwargs):
+        captured['tools'] = kwargs['tools']
+        return FakeAgent()
+    monkeypatch.setattr(agent, 'create_deep_agent', fake_create)
+    _, bot_id = chat_exchange(client, owner, session['sessionId'], 'complaint-chat-msg', '我要投诉服务态度问题')
+    assert bot_id and captured['result']['status'] == 'PROCESSING'
+    records = client.get('/api/customer/user/complaints', headers=headers(owner)).json()
+    assert len(records) == 1 and records[0]['content'] == '服务态度问题' and records[0]['orderId'] is None
+
+
+def test_complaint_creation_query_and_human_resolution(client):
+    import json
+    from app.agent_tools import customer_complaint_query_tool, customer_complaint_submit_tool
+    owner = signup(client, 'complaint-owner')
+    other = signup(client, 'complaint-other')
+    own_order = client.get('/api/customer/user/orders', headers=headers(owner)).json()[0]['orderId']
+    other_order = client.get('/api/customer/user/orders', headers=headers(other)).json()[0]['orderId']
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    with SessionLocal() as db:
+        db.add(Message(message_id='MSG-complaint', session_id=session['sessionId'], ticket_id=session['ticketId'],
+                       sender_type='USER', sender_id=owner['userId'], content='我要投诉商品质量', created_at_ms=10))
+        agent_account = AdminAccount(id='ADM-complaint', username='complaint-agent', password_hash='unused',
+                                     nickname='坐席', role='AGENT', enabled=True, session_epoch=0)
+        db.add(agent_account)
+        db.commit()
+        admin_token = admin_security.issue_admin_token(agent_account)
+    tool = customer_complaint_submit_tool(owner['userId'], session['sessionId'], 'MSG-complaint', owner['token'])
+    assert 'error' in json.loads(tool.invoke({'content': '质量问题', 'order_id': other_order}))
+    assert 'error' in json.loads(tool.invoke({'content': ' ', 'order_id': own_order}))
+    assert 'error' in json.loads(tool.invoke({'content': 'x\ud800'}))
+    payload = {'content': '质量问题', 'order_id': own_order}
+    created = json.loads(tool.invoke(payload))
+    assert created['status'] == 'PROCESSING'
+    assert json.loads(tool.invoke(payload)) == created
+    assert 'error' in json.loads(tool.invoke({'content': '其他问题', 'order_id': own_order}))
+    complaint_id = created['id']
+    assert client.get('/api/customer/user/complaints', headers=headers(owner)).json()[0]['id'] == complaint_id
+    assert client.get('/api/customer/user/complaints', headers=headers(other)).json() == []
+    assert client.get(f'/api/customer/user/complaints/{complaint_id}', headers=headers(other)).status_code == 404
+    assert 'error' in json.loads(customer_complaint_query_tool(other['userId']).invoke({'complaint_id': complaint_id}))
+    assert client.get('/api/complaints/admin').status_code == 401
+    auth = {'Authorization': admin_token}
+    assert client.get('/api/complaints/admin', headers=auth, params={'status': 'PROCESSING'}).json()['data']['total'] == 1
+    url = f'/api/complaints/admin/{complaint_id}/resolve'
+    assert client.post(url, headers=auth, json={'note': '  '}).status_code == 400
+    response = client.post(url, headers=auth, json={'note': '已联系客户'}).json()['data']
+    assert response['status'] == 'RESOLVED' and response['handledBy'] == 'ADM-complaint'
+    assert client.post(url, headers=auth, json={'note': '重复处理'}).status_code == 409
+    visible = client.get(f'/api/customer/user/complaints/{complaint_id}', headers=headers(owner)).json()
+    assert visible['resolution'] == '已联系客户'
+    assert json.loads(customer_complaint_query_tool(owner['userId']).invoke({'complaint_id': complaint_id}))['status'] == 'RESOLVED'
+    with SessionLocal() as db:
+        db.add(Message(message_id='MSG-complaint-later', session_id=session['sessionId'], ticket_id=session['ticketId'],
+                       sender_type='USER', sender_id=owner['userId'], content='不用了', created_at_ms=11))
+        db.commit()
+    assert 'error' in json.loads(tool.invoke(payload))
+    later_tool = customer_complaint_submit_tool(owner['userId'], session['sessionId'], 'MSG-complaint-later', owner['token'])
+    assert client.post(f"/api/customer/user/tickets/{session['ticketId']}/handoff", headers=headers(owner), json={}).status_code == 200
+    assert 'error' in json.loads(later_tool.invoke({'content': '新投诉'}))
+    assert client.post('/api/customer/auth/revoke-sessions', headers=headers(owner)).status_code == 200
+    assert '登录已失效' in tool.invoke(payload)
 
 
 def test_agent_application_tools_bind_user_message_order_and_are_idempotent(client):
