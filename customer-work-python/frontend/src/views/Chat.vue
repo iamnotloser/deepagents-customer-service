@@ -813,6 +813,13 @@ function sendMessage() {
   scrollToBottom()
 }
 
+/** 快捷入口只填写草稿，仍由用户确认发送，避免覆盖已有内容或附件。 */
+function prepareRefundRequest() {
+  if (inputContent.value.trim() || attachments.value.length > 0) return
+  inputContent.value = '我要申请退款'
+  void nextTick(() => document.getElementById('chat-message-input')?.focus())
+}
+
 async function onHandoff() {
   if (!ticketId.value) {
     return
@@ -1245,6 +1252,12 @@ onUnmounted(() => {
     </div>
     <template v-else>
       <div class="composer-shell">
+        <div v-if="ticket?.status === 'AI_SERVING'" class="quick-actions" aria-label="快捷服务">
+          <button type="button" class="refund-shortcut" :disabled="!!inputContent.trim() || attachments.length > 0"
+            :title="inputContent.trim() || attachments.length > 0 ? '请先发送或清空当前草稿和附件' : '填写退款申请草稿'"
+            @click="prepareRefundRequest">申请退款</button>
+          <span>发送后按提示填写订单号和原因</span>
+        </div>
         <div v-if="attachments.length > 0" class="attachment-chips">
           <van-tag
             v-for="a in attachments"
@@ -1974,6 +1987,29 @@ onUnmounted(() => {
   gap: 6px;
   padding: 0 4px 7px;
 }
+
+.quick-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 4px 8px;
+  color: var(--cw-text-secondary, #718096);
+  font-size: 12px;
+}
+
+.refund-shortcut {
+  min-height: 36px;
+  padding: 5px 12px;
+  border: 1px solid #b9cbea;
+  border-radius: 18px;
+  background: #f3f7ff;
+  color: #274f9a;
+  cursor: pointer;
+}
+
+.refund-shortcut:disabled { opacity: .5; cursor: not-allowed; }
+.refund-shortcut:focus-visible { outline: 2px solid #315bde; outline-offset: 2px; }
 
 .chip-loading {
   margin-right: 2px;

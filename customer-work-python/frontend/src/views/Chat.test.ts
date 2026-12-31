@@ -286,6 +286,35 @@ describe('Chat', () => {
     wrapper.unmount()
   })
 
+  it('智能客服中可准备退款申请，确认发送后使用现有聊天通道', async () => {
+    fetchTicketDetailMock.mockResolvedValue({ ...detail, ticket: { ...detail.ticket, status: 'AI_SERVING' } })
+    const wrapper = await mountReadyChat()
+    const shortcut = wrapper.get('.refund-shortcut')
+    await shortcut.trigger('click')
+    expect((wrapper.get('.message-input').element as HTMLInputElement).value).toBe('我要申请退款')
+    expect(sendMock).not.toHaveBeenCalled()
+    await wrapper.get('.send-button').trigger('click')
+    expect(sendMock).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'chat', data: expect.objectContaining({ sessionId: 'session-1', content: '我要申请退款' }),
+    }))
+    wrapper.unmount()
+  })
+
+  it('退款快捷入口不覆盖现有草稿，人工服务时不显示', async () => {
+    fetchTicketDetailMock.mockResolvedValue({ ...detail, ticket: { ...detail.ticket, status: 'AI_SERVING' } })
+    const wrapper = await mountReadyChat()
+    await wrapper.get('.message-input').setValue('我的其他问题')
+    expect(wrapper.get('.refund-shortcut').attributes('disabled')).toBeDefined()
+    await wrapper.get('.refund-shortcut').trigger('click')
+    expect((wrapper.get('.message-input').element as HTMLInputElement).value).toBe('我的其他问题')
+    wrapper.unmount()
+
+    fetchTicketDetailMock.mockResolvedValue(detail)
+    const humanChat = await mountReadyChat()
+    expect(humanChat.find('.refund-shortcut').exists()).toBe(false)
+    humanChat.unmount()
+  })
+
   it('不同轮次来源入口绑定各自的稳定消息号，当前回复也可以核对', async () => {
     fetchMessagesMock.mockResolvedValue([{ ...botMessage, ...answerEvidence }])
     const wrapper = await mountReadyChat()
