@@ -10,6 +10,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 
     const payloads: Array<Record<string, unknown>> = []
     let saved: Record<string, unknown> | null = null
     await page.route('**/api/customer/user/orders/ORDER-1**', async route => {
+      if (route.request().url().endsWith('/invoices')) return route.fulfill({ json: [] })
       if (route.request().url().endsWith('/after-sales')) {
         if (route.request().method() === 'GET') return route.fulfill({ json: saved ? [saved] : [] })
         const payload = route.request().postDataJSON()

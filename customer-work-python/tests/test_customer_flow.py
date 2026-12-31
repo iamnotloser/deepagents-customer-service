@@ -1824,3 +1824,44 @@ def test_customer_return_exchange_intake_is_owned_idempotent_and_visible_to_admi
     assert client.get(url, headers=headers(owner)).json()[0]['status'] == 'APPROVED'
     returned = client.post(url, headers=headers(owner), json={'requestId': str(uuid4()), 'type': 'RETURN', 'reason': '不需要了'})
     assert returned.status_code == 200 and returned.json()['type'] == 'RETURN'
+
+
+def test_customer_invoice_request_is_owned_idempotent_and_admin_can_issue_or_reject(client):
+    owner = signup(client, 'invoice-owner')
+    other = signup(client, 'invoice-other')
+    order_id = client.get('/api/customer/user/orders', headers=headers(owner)).json()[0]['orderId']
+    url = f'/api/customer/user/orders/{order_id}/invoices'
+    payload = {'requestId': str(uuid4()), 'invoiceTitle': ' 示例公司 '}
+    assert client.post(url, json=payload).status_code == 401
+    assert client.get(url, headers=headers(other)).status_code == 404
+    assert client.post(url, json=payload, headers=headers(other)).status_code == 404
+    assert client.post(url, json={**payload, 'invoiceTitle': '  '}, headers=headers(owner)).status_code == 400
+    response = client.post(url, json=payload, headers=headers(owner))
+    assert response.status_code == 200
+    invoice = response.json()
+    assert invoice['invoiceTitle'] == '示例公司' and invoice['status'] == 'PENDING'
+    assert client.post(url, json=payload, headers=headers(owner)).json() == invoice
+    assert client.post(url, json={**payload, 'invoiceTitle': '另一抬头'}, headers=headers(owner)).status_code == 409
+    assert client.get(url, headers=headers(owner)).json() == [invoice]
+    with SessionLocal() as db:
+        account = AdminAccount(id='ADM-invoice', username='invoice-admin', password_hash='unused',
+                               nickname='主管', role='ADMIN', enabled=True, session_epoch=0)
+        db.add(account)
+        db.commit()
+        token = admin_security.issue_admin_token(account)
+    admin_headers = {'Authorization': token}
+    listed = client.get('/api/ticket/after-sales/invoices', headers=admin_headers).json()['data']['items']
+    assert any(row['id'] == invoice['id'] for row in listed)
+    issue = client.post(f"/api/ticket/after-sales/invoices/{invoice['id']}/issue", headers=admin_headers,
+                        json={'invoiceNo': 'TEST-INVOICE-001'})
+    assert issue.status_code == 200
+    updated = client.get(url, headers=headers(owner)).json()[0]
+    assert updated['status'] == 'ISSUED' and updated['invoiceNo'] == 'TEST-INVOICE-001'
+    assert client.post(url, json=payload, headers=headers(owner)).json() == updated
+    rejected = client.post(url, json={'requestId': str(uuid4()), 'invoiceTitle': '个人'}, headers=headers(owner)).json()
+    response = client.post(f"/api/ticket/after-sales/invoices/{rejected['id']}/reject", headers=admin_headers,
+                           json={'note': '抬头需重新核对'})
+    assert response.status_code == 200
+    assert client.get(url, headers=headers(owner)).json()[0]['status'] == 'REJECTED'
+    assert client.post(f"/api/ticket/after-sales/invoices/{rejected['id']}/issue", headers=admin_headers,
+                       json={'invoiceNo': 'SHOULD-NOT-WORK'}).status_code == 409

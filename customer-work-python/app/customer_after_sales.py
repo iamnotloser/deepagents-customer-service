@@ -5,13 +5,13 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import insert, literal, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .customer import now_ms
 from .db import get_db
-from .models import AfterSalesRequest, Order, User
+from .models import AfterSalesRequest, InvoiceRequest, Order, User
 from .security import current_user
 
 router = APIRouter(prefix='/api/customer/user/orders')
@@ -84,3 +84,61 @@ def create_request(order_id: str, data: RequestInput, user: User = Depends(curre
         raise
     db.refresh(item)
     return view(item)
+
+
+class InvoiceInput(BaseModel):
+    requestId: UUID
+    invoiceTitle: str = Field(min_length=1, max_length=200)
+
+
+def invoice_view(item: InvoiceRequest) -> dict:
+    return {'id': item.id, 'orderId': item.order_id, 'invoiceTitle': item.invoice_title,
+            'status': item.status, 'invoiceNo': item.invoice_no, 'createdAtMs': item.created_at_ms,
+            'handledAtMs': item.handled_at_ms}
+
+
+@router.get('/{order_id}/invoices')
+def list_invoices(order_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    owned_order(db, order_id, user.id)
+    items = db.scalars(select(InvoiceRequest).where(InvoiceRequest.order_id == order_id)
+                       .order_by(InvoiceRequest.created_at_ms.desc(), InvoiceRequest.id.desc())).all()
+    return [invoice_view(item) for item in items]
+
+
+@router.post('/{order_id}/invoices')
+def create_invoice(order_id: str, data: InvoiceInput, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    owned_order(db, order_id, user.id)
+    title = data.invoiceTitle.strip()
+    if not title:
+        raise HTTPException(400, '请填写发票抬头')
+    key = uuid5(NAMESPACE_URL, json.dumps(['invoice', user.id, str(data.requestId)], ensure_ascii=True)).hex
+
+    def existing_result():
+        item = db.scalar(select(InvoiceRequest).where(InvoiceRequest.customer_request_key == key))
+        if not item:
+            return None
+        if item.order_id != order_id or item.invoice_title != title:
+            raise HTTPException(409, '该请求编号已用于其他申请')
+        return invoice_view(item)
+
+    existing = existing_result()
+    if existing:
+        return existing
+    # Ownership and creation are checked by the same SQL statement, as in the Java backend.
+    source = select(Order.id, literal(key), literal(title), literal('PENDING'), literal(now_ms()), literal(0)).where(
+        Order.id == order_id, Order.user_id == user.id)
+    statement = insert(InvoiceRequest).from_select(
+        ['order_id', 'customer_request_key', 'invoice_title', 'status', 'created_at_ms', 'handled_at_ms'], source)
+    try:
+        inserted = db.execute(statement)
+        if inserted.rowcount != 1:
+            db.rollback()
+            raise HTTPException(404, '订单不存在')
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existing = existing_result()
+        if existing:
+            return existing
+        raise
+    return existing_result()

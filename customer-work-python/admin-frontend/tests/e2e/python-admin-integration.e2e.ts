@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { mkdtemp, rmdir, unlink } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:net'
@@ -31,6 +32,18 @@ test('原运营后台与隔离 Python 后端完成登录、接单和回复', asy
       if (backend.exitCode !== null) throw new Error(`测试后端提前退出：${backend.exitCode}`)
       try { return (await fetch(`${origin}/health`)).status } catch { return 0 }
     }, { timeout: 30_000 }).toBe(200)
+    const customerLogin = await fetch(`${origin}/api/customer/auth/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'test-customer', password: 'test-customer-password' }),
+    })
+    expect(customerLogin.status).toBe(200)
+    const customer = await customerLogin.json()
+    const customerHeaders = { Authorization: `Bearer ${customer.token}`, 'Content-Type': 'application/json' }
+    const invoicePath = `${origin}/api/customer/user/orders/20260615001/invoices`
+    const application = await fetch(invoicePath, { method: 'POST', headers: customerHeaders,
+      body: JSON.stringify({ requestId: randomUUID(), invoiceTitle: '客户联调抬头' }) })
+    expect(application.status).toBe(200)
+    const createdInvoice = await application.json()
     await page.route((url) => url.pathname.startsWith('/api/'), async (route) => {
       const url = new URL(route.request().url())
       const response = await route.fetch({ url: `${origin}${url.pathname}${url.search}` })
@@ -116,6 +129,14 @@ test('原运营后台与隔离 Python 后端完成登录、接单和回复', asy
     await page.getByRole('dialog').getByLabel('发票号码').fill('TEST-INVOICE-1')
     await page.getByRole('dialog').getByRole('button', { name: '确认已开票' }).click()
     await expect(page.getByRole('dialog')).not.toBeVisible()
+    const customerInvoiceRow = page.locator('.el-table__body tr:visible').filter({ hasText: '客户联调抬头' })
+    await customerInvoiceRow.getByRole('button', { name: '登记开票' }).click()
+    await page.getByRole('dialog').getByLabel('发票号码').fill('CUSTOMER-TEST-INVOICE')
+    await page.getByRole('dialog').getByRole('button', { name: '确认已开票' }).click()
+    await expect(page.getByRole('dialog')).not.toBeVisible()
+    const customerInvoices = await (await fetch(invoicePath, { headers: customerHeaders })).json()
+    expect(customerInvoices).toEqual(expect.arrayContaining([expect.objectContaining({ id: createdInvoice.id,
+      status: 'ISSUED', invoiceNo: 'CUSTOMER-TEST-INVOICE' })]))
   } finally {
     backend.kill()
     await new Promise<void>((done) => {

@@ -200,6 +200,7 @@ class InvoiceRequest(Base):
     __tablename__ = 'invoice_requests'
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     order_id: Mapped[str] = mapped_column(ForeignKey('demo_orders.id'), index=True)
+    customer_request_key: Mapped[str | None] = mapped_column(String(40), nullable=True, unique=True, index=True)
     invoice_title: Mapped[str | None] = mapped_column(String(200), nullable=True)
     status: Mapped[str] = mapped_column(String(20), index=True, default='PENDING')
     invoice_no: Mapped[str | None] = mapped_column(String(64), nullable=True)
