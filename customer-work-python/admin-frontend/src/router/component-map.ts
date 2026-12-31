@@ -10,7 +10,8 @@ export const staticRouteComponents: Record<string, () => Promise<Component>> = {
   '/system/user': () => import('@/views/system/UserManage.vue'),
   '/system/role': () => import('@/views/system/RoleManage.vue'),
   '/system/log': () => import('@/views/system/OperationLog.vue'),
-  '/system/ai-audit': () => import('@/views/system/AiCodingAudit.vue'),
+  // Python 版没有 AI 编码工作区，AI 审计页承载客服真实模型调用的证据链。
+  '/system/ai-audit': () => import('@/views/system/AiAudit.vue'),
   '/system/agent-call-stats': () => import('@/views/system/AgentCallStats.vue'),
   '/system/menu': () => import('@/views/system/MenuManage.vue'),
   '/system/devtools': () => import('@/views/system/DevToolboxView.vue'),

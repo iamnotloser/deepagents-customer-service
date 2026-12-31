@@ -2209,6 +2209,67 @@ def test_admin_operation_log_aggregates_audited_admin_actions(client):
     assert all(child['path'] != '/system/log' for group in menu for child in group['children'])
 
 
+def test_admin_ai_audit_links_model_call_to_business_facts(client):
+    owner = signup(client, 'ai-audit-customer')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    order_id = client.get('/api/customer/user/orders', headers=headers(owner)).json()[0]['orderId']
+    with SessionLocal() as db:
+        db.add_all([
+            Message(message_id='MSG-audit-q', session_id=session['sessionId'], ticket_id=session['ticketId'],
+                    sender_type='USER', sender_id=owner['userId'], content='我的退款到哪一步了？', created_at_ms=1000),
+            Message(message_id='MSG-audit-a', session_id=session['sessionId'], ticket_id=session['ticketId'],
+                    sender_type='BOT', content='退款正在审批中。', created_at_ms=1200),
+            ModelCallObservation(id='OBS-audit', session_id=session['sessionId'], message_id='MSG-audit-q',
+                                 model_name='test-model', started_at_ms=1100, finished_at_ms=1600,
+                                 status='SUCCEEDED', input_tokens=20, output_tokens=8, total_tokens=28),
+            ApprovalRequest(id='AP-audit', type='REFUND', session_id=session['sessionId'], order_id=order_id,
+                            status='APPROVED', operator='ADM-audit', created_at_ms=1300, decided_at_ms=1400,
+                            execution_status='NOT_APPLICABLE', execution_attempts=0),
+            CsatSurvey(session_id=session['sessionId'], scope_id='default', score=4, comment='还可以',
+                       invited_at_ms=1300, submitted_at_ms=1500),
+            AdminAccount(id='ADM-audit', username='audit-admin', password_hash='unused', nickname='主管', role='ADMIN',
+                         enabled=True, session_epoch=0),
+            AdminAccount(id='AGENT-audit', username='audit-agent', password_hash='unused', nickname='坐席',
+                         role='AGENT', enabled=True, session_epoch=0),
+        ])
+        db.commit()
+        admin_auth = {'Authorization': admin_security.issue_admin_token(db.get(AdminAccount, 'ADM-audit'))}
+        agent_auth = {'Authorization': admin_security.issue_admin_token(db.get(AdminAccount, 'AGENT-audit'))}
+
+    assert client.get('/api/system/ai-audit/page').status_code == 401
+    assert client.get('/api/system/ai-audit/page', headers=agent_auth).status_code == 403
+    page = client.get('/api/system/ai-audit/page', headers=admin_auth).json()['data']
+    assert page['total'] == 1 and page['list'][0]['id'] == 'OBS-audit'
+    row = page['list'][0]
+    assert row['username'] == 'ai-audit-customer' and row['question'] == '我的退款到哪一步了？'
+    assert row['answerPreview'] == '退款正在审批中。' and row['status'] == 'SUCCEEDED'
+    assert row['ticketStatus'] == 'AI_SERVING' and row['durationMs'] == 500 and row['totalTokens'] == 28
+    assert client.get('/api/system/ai-audit/page', headers=admin_auth,
+                      params={'status': 'FAILED'}).json()['data']['total'] == 0
+    assert client.get('/api/system/ai-audit/page', headers=admin_auth, params={'status': 'BROKEN'}).status_code == 400
+    assert client.get('/api/system/ai-audit/page', headers=admin_auth,
+                      params={'keyword': 'audit-customer'}).json()['data']['total'] == 1
+    assert client.get('/api/system/ai-audit/page', headers=admin_auth,
+                      params={'sessionId': 'missing'}).json()['data']['total'] == 0
+
+    detail = client.get('/api/system/ai-audit/OBS-audit', headers=admin_auth).json()['data']
+    assert detail['answer'] == '退款正在审批中。' and detail['ticket']['id'] == session['ticketId']
+    assert detail['ticket']['status'] == 'AI_SERVING'
+    assert [event['eventType'] for event in detail['events']] == ['CREATE']
+    assert detail['events'][0]['actorType'] == 'USER'
+    assert detail['approvals'][0]['id'] == 'AP-audit' and detail['approvals'][0]['decidedBy'] == 'ADM-audit'
+    assert detail['csat']['score'] == 4 and detail['csat']['comment'] == '还可以'
+    assert re.fullmatch(r'\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}', detail['csat']['submittedAt'])
+    assert detail['captureWarnings'] and detail['totalTokens'] == 28
+    assert client.get('/api/system/ai-audit/OBS-missing', headers=admin_auth).status_code == 404
+    assert client.get('/api/system/ai-audit/OBS-audit', headers=agent_auth).status_code == 403
+
+    menu = client.get('/api/menu/routes', headers=admin_auth).json()['data']
+    assert any(child['path'] == '/system/ai-audit' for group in menu for child in group['children'])
+    menu = client.get('/api/menu/routes', headers=agent_auth).json()['data']
+    assert all(child['path'] != '/system/ai-audit' for group in menu for child in group['children'])
+
+
 def test_agent_application_tools_bind_user_message_order_and_are_idempotent(client):
     import json
     from sqlalchemy import func, select

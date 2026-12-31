@@ -186,6 +186,15 @@ test('原运营后台与隔离 Python 后端完成登录、接单和回复', asy
     await page.getByPlaceholder('按操作人搜索').fill('test-admin')
     await page.getByRole('button', { name: '搜索', exact: true }).click()
     await expect(page.getByText('发票开具', { exact: true }).first()).toBeVisible()
+    await page.goto('/system/ai-audit')
+    const auditRow = page.locator('.el-table__body tr:visible').filter({ hasText: '联调调用统计问题' })
+    await expect(auditRow).toContainText('智能处理')
+    await auditRow.getByRole('button', { name: '查看证据' }).click()
+    const chain = page.getByRole('dialog', { name: '调用证据链' })
+    await expect(chain).toContainText('联调调用统计回答')
+    await expect(chain).toContainText('T-call')
+    await expect(chain).toContainText('工具与知识检索调用未采集')
+    await page.getByRole('button', { name: '关闭此对话框' }).click()
   } finally {
     backend.kill()
     await new Promise<void>((done) => {
