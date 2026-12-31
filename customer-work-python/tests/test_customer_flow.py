@@ -2270,6 +2270,78 @@ def test_admin_ai_audit_links_model_call_to_business_facts(client):
     assert all(child['path'] != '/system/ai-audit' for group in menu for child in group['children'])
 
 
+def test_admin_business_outcome_summarizes_sessions_and_missing_cost(client):
+    owner = signup(client, 'outcome-customer')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    with SessionLocal() as db:
+        db.add_all([
+            Message(message_id='MSG-outcome-1', session_id=session['sessionId'], ticket_id=session['ticketId'],
+                    sender_type='USER', sender_id=owner['userId'], content='订单怎么退货？', created_at_ms=10000),
+            Message(message_id='MSG-outcome-2', session_id=session['sessionId'], ticket_id=session['ticketId'],
+                    sender_type='USER', sender_id=owner['userId'], content='订单怎么退货？', created_at_ms=10500),
+            ModelCallObservation(id='OBS-outcome-1', session_id=session['sessionId'], message_id='MSG-outcome-1',
+                                 model_name='test-model', started_at_ms=10100, finished_at_ms=10400,
+                                 status='SUCCEEDED', input_tokens=12, output_tokens=6, total_tokens=18),
+            ModelCallObservation(id='OBS-outcome-2', session_id=session['sessionId'], message_id='MSG-outcome-2',
+                                 model_name='test-model', started_at_ms=10600, finished_at_ms=10900,
+                                 status='FAILED', input_tokens=None, output_tokens=None, total_tokens=None),
+            TicketEvent(ticket_id=session['ticketId'], event_type='REQUEST_HANDOFF', from_status='AI_SERVING',
+                        to_status='WAITING_AGENT', actor_type='USER', actor_id=owner['userId'], created_at_ms=10600),
+            TicketEvent(ticket_id=session['ticketId'], event_type='MARK_RESOLVED', from_status='PROCESSING',
+                        to_status='WAITING_CONFIRM', actor_type='AGENT', actor_id='AGENT-outcome', created_at_ms=10700),
+            TicketEvent(ticket_id=session['ticketId'], event_type='CONFIRM', from_status='WAITING_CONFIRM',
+                        to_status='RESOLVED', actor_type='USER', actor_id=owner['userId'], created_at_ms=10800),
+            CsatSurvey(session_id=session['sessionId'], scope_id='default', score=5, comment='解决了',
+                       invited_at_ms=10700, submitted_at_ms=10800),
+            AdminAccount(id='ADM-outcome', username='outcome-admin', password_hash='unused', nickname='主管',
+                         role='ADMIN', enabled=True, session_epoch=0),
+            AdminAccount(id='AGENT-outcome', username='outcome-agent', password_hash='unused', nickname='坐席',
+                         role='AGENT', enabled=True, session_epoch=0),
+        ])
+        db.commit()
+        admin_auth = {'Authorization': admin_security.issue_admin_token(db.get(AdminAccount, 'ADM-outcome'))}
+        agent_auth = {'Authorization': admin_security.issue_admin_token(db.get(AdminAccount, 'AGENT-outcome'))}
+
+    window = {'fromMs': 9000, 'toMs': 20000}
+    assert client.get('/api/business-outcomes/summary', params=window).status_code == 401
+    assert client.get('/api/business-outcomes/summary', headers=agent_auth, params=window).status_code == 403
+    assert client.get('/api/business-outcomes/summary', headers=admin_auth,
+                      params={'fromMs': 20000, 'toMs': 9000}).status_code == 400
+    summary = client.get('/api/business-outcomes/summary', headers=admin_auth, params=window).json()['data']
+    assert summary['totalSessions'] == 1 and summary['totalCalls'] == 2
+    assert summary['successfulSessions'] == 0 and summary['successfulSessionRate'] == 0
+    assert summary['handoffSessions'] == 1 and summary['autoResolvedProxySessions'] == 0
+    assert summary['confirmRequestedSessions'] == 1 and summary['userConfirmedSessions'] == 1
+    assert summary['userConfirmedRate'] == 1
+    assert summary['askedQuestions'] == 2 and summary['repeatedQuestions'] == 1
+    assert summary['repeatedQuestionRate'] == 0.5
+    assert summary['totalTokens'] == 18 and summary['tokenAvailability']['status'] == 'PARTIAL'
+    assert summary['averageCsat'] == 5 and summary['csatSatisfiedRate'] == 1
+    assert summary['csatUnansweredRate'] == 0 and summary['csatResponseRate'] == 1
+    assert summary['totalCost'] is None and summary['costAvailability']['status'] == 'UNAVAILABLE'
+    assert summary['costPerAutoResolvedSession'] is None
+    assert summary['definitions']['autoResolvedProxy']
+
+    sessions = client.get('/api/business-outcomes/sessions', headers=admin_auth,
+                          params={**window, 'page': 1, 'size': 20}).json()['data']
+    assert sessions['total'] == 1 and sessions['page'] == 1 and sessions['size'] == 20
+    record = sessions['records'][0]
+    assert record['sessionId'] == session['sessionId'] and record['callCount'] == 2
+    assert record['successful'] is False and record['handedOff'] is True
+    assert record['autoResolvedProxy'] is False and record['totalTokens'] == 18
+    assert record['tokenAvailability']['status'] == 'PARTIAL' and record['csatScore'] == 5
+    assert record['modelCost'] is None and record['costAvailability']['status'] == 'UNAVAILABLE'
+    assert client.get('/api/business-outcomes/sessions', headers=admin_auth,
+                      params={**window, 'agentCode': 'other-agent'}).json()['data']['total'] == 0
+    assert client.get('/api/business-outcomes/sessions', headers=admin_auth,
+                      params={**window, 'page': 2, 'size': 20}).json()['data']['records'] == []
+
+    menu = client.get('/api/menu/routes', headers=admin_auth).json()['data']
+    assert any(child['path'] == '/ops/business-outcome' for group in menu for child in group['children'])
+    menu = client.get('/api/menu/routes', headers=agent_auth).json()['data']
+    assert all(child['path'] != '/ops/business-outcome' for group in menu for child in group['children'])
+
+
 def test_agent_application_tools_bind_user_message_order_and_are_idempotent(client):
     import json
     from sqlalchemy import func, select

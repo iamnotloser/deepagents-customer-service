@@ -128,6 +128,10 @@ def menu_routes(account: AdminAccount = Depends(current_admin)):
             children.append({'id': 134, 'name': '满意度分析', 'path': '/ops/csat', 'icon': 'DataAnalysis',
                              'iconType': 'library', 'permCode': 'csat', 'sort': 4, 'agentCode': None,
                              'capabilities': None, 'dynamic': False, 'children': []})
+        if 'business-outcome:view' in permissions:
+            children.append({'id': 135, 'name': '业务结果', 'path': '/ops/business-outcome', 'icon': 'TrendCharts',
+                             'iconType': 'library', 'permCode': 'business-outcome', 'sort': 5, 'agentCode': None,
+                             'capabilities': None, 'dynamic': False, 'children': []})
         groups.append({'id': 130, 'name': '客服运营', 'path': None, 'icon': 'Service',
                        'iconType': 'library', 'permCode': 'ticket', 'sort': 1, 'agentCode': None,
                        'capabilities': None, 'dynamic': False, 'children': children})

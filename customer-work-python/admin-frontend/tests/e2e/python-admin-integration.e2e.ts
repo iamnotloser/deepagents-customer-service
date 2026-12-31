@@ -195,6 +195,10 @@ test('原运营后台与隔离 Python 后端完成登录、接单和回复', asy
     await expect(chain).toContainText('T-call')
     await expect(chain).toContainText('工具与知识检索调用未采集')
     await page.getByRole('button', { name: '关闭此对话框' }).click()
+    await page.goto('/ops/business-outcome')
+    await expect(page.getByText('自动解决代理率', { exact: true })).toBeVisible()
+    await expect(page.locator('.outcome-board')).toContainText('S-call')
+    await expect(page.locator('.outcome-board')).toContainText('UNAVAILABLE')
   } finally {
     backend.kill()
     await new Promise<void>((done) => {
