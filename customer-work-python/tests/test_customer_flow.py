@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from app import agent, attachments, avatars, customer
 from app.db import Base, SessionLocal, engine
 from app.main import app
-from app.models import ApprovalRequest, ChatAttachment, CsatSurvey, Order, SlotFillingProgress, User
+from app.models import ApprovalRequest, ChatAttachment, CsatSurvey, Message, Order, SlotFillingProgress, User
 
 
 @pytest.fixture
@@ -148,6 +148,7 @@ def test_support_refund_approval_flow_and_conflicts(client):
     path = '/api/support/refund-approvals'
     support_headers = {'X-Support-Token': os.environ['SUPPORT_TOKEN']}
     assert client.get(path).status_code == 401
+    assert client.get('/api/support/overview', headers=support_headers).json()['pendingRefunds'] == 1
     assert client.post(f'{path}/{approval_id}/approve', json={}).status_code == 401
     assert client.get(path, headers=support_headers, params={'status': 'bad'}).status_code == 400
     assert client.get(path, headers=support_headers).json()[0]['id'] == approval_id
@@ -161,6 +162,8 @@ def test_support_refund_approval_flow_and_conflicts(client):
     assert result.json()['executionStatus'] == 'EXECUTE_FAILED'
     assert result.json()['executionFailureReason'] == '未配置退款执行器'
     assert result.json()['executionAttempts'] == 1
+    overview = client.get('/api/support/overview', headers=support_headers).json()
+    assert overview['pendingRefunds'] == 0 and overview['failedRefunds'] == 1
     assert client.post(f'{path}/{approval_id}/deny', headers=support_headers, json={'note': '重复'}).status_code == 409
     assert client.get(path, headers=support_headers).json() == []
     assert client.get(path, headers=support_headers, params={'status': 'approved'}).json()[0]['id'] == approval_id
@@ -492,6 +495,58 @@ def test_human_handoff_claim_reply_and_confirm(client):
         assert client.post(f'/api/support/tickets/{ticket_id}/resolve', headers=support_headers).status_code == 200
         assert ws.receive_json()['data']['toStatus'] == 'WAITING_CONFIRM'
     assert client.post(f'/api/customer/user/tickets/{ticket_id}/confirm', headers=headers(user)).json()['status'] == 'RESOLVED'
+
+
+def test_support_hold_resume_transfer_events_and_overview(client):
+    user = signup(client, 'support-transitions')
+    session = client.post('/api/customer/user/sessions', headers=headers(user)).json()
+    ticket_id = session['ticketId']
+    path = f'/api/support/tickets/{ticket_id}'
+    auth = {'X-Support-Token': os.environ['SUPPORT_TOKEN']}
+    assert client.get('/api/support/overview').status_code == 401
+    assert client.post(path + '/hold').status_code == 401
+    assert client.post(path + '/hold', headers=auth).status_code == 409
+    assert client.post('/api/support/tickets/missing/hold', headers=auth).status_code == 404
+    assert client.post(f'/api/customer/user/tickets/{ticket_id}/handoff', headers=headers(user), json={'reason': '咨询'}).status_code == 200
+    assert client.get('/api/support/overview', headers=auth).json()['waiting'] == 1
+    with client.websocket_connect('/ws/user?token=' + user['token']) as ws:
+        assert client.post(path + '/claim', headers=auth).json()['status'] == 'PROCESSING'
+        assert ws.receive_json()['data']['eventType'] == 'CLAIM'
+        assert client.post(path + '/hold', headers=auth).json()['status'] == 'ON_HOLD'
+        event = ws.receive_json()['data']
+        assert (event['eventType'], event['fromStatus'], event['toStatus']) == ('HOLD', 'PROCESSING', 'ON_HOLD')
+        assert client.get('/api/support/overview', headers=auth).json()['onHold'] == 1
+        assert client.get('/api/support/tickets', headers=auth).json()[0]['status'] == 'ON_HOLD'
+        assert client.post(path + '/hold', headers=auth).status_code == 409
+        assert client.post(path + '/reply', headers=auth, json={'content': '回复'}).status_code == 409
+        assert client.post(path + '/resume', headers=auth).json()['status'] == 'PROCESSING'
+        assert ws.receive_json()['data']['eventType'] == 'RESUME'
+        returned = client.post(path + '/transfer', headers=auth)
+        assert returned.json()['status'] == 'WAITING_AGENT'
+        assert returned.json()['assignee'] is None
+        assert ws.receive_json()['data']['eventType'] == 'TRANSFER'
+        assert client.post(path + '/transfer', headers=auth).status_code == 409
+    detail = client.get(path, headers=auth).json()
+    assert [event['eventType'] for event in detail['events']] == ['CREATE', 'REQUEST_HANDOFF', 'CLAIM', 'HOLD', 'RESUME', 'TRANSFER']
+    assert client.get('/api/support/overview', headers=auth).json()['waiting'] == 1
+
+
+def test_support_messages_default_to_latest_and_page_older(client):
+    user = signup(client, 'support-message-pages')
+    session = client.post('/api/customer/user/sessions', headers=headers(user)).json()
+    with SessionLocal() as db:
+        db.add_all([Message(message_id=f'page-{i}', session_id=session['sessionId'], ticket_id=session['ticketId'],
+                            sender_type='USER', sender_id=user['userId'], content=f'消息{i}', created_at_ms=i)
+                    for i in range(205)])
+        db.commit()
+    path = f"/api/support/tickets/{session['ticketId']}/messages"
+    auth = {'X-Support-Token': os.environ['SUPPORT_TOKEN']}
+    latest = client.get(path, headers=auth).json()
+    assert len(latest) == 50 and latest[0]['content'] == '消息155' and latest[-1]['content'] == '消息204'
+    previous = client.get(path, headers=auth, params={'beforeId': latest[0]['id'], 'limit': 50}).json()
+    assert len(previous) == 50 and previous[0]['content'] == '消息105' and previous[-1]['content'] == '消息154'
+    assert client.get(path, headers=auth, params={'beforeId': 0}).status_code == 422
+    assert client.get(path, headers=auth, params={'limit': 201}).status_code == 422
 
 
 def test_keyword_handoff_does_not_invoke_model(client, monkeypatch):

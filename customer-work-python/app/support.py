@@ -1,9 +1,9 @@
 """Local single-operator development workbench, not a replacement for full admin RBAC."""
 from secrets import compare_digest
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from . import connections
@@ -11,7 +11,7 @@ from .config import settings
 from .customer import new_id, now_ms
 from .db import get_db
 from .models import ApprovalRequest, Message, Order, Ticket, TicketEvent
-from .presentation import message_view, ticket_view
+from .presentation import event_view, message_view, ticket_view
 
 router = APIRouter(prefix='/api/support')
 
@@ -82,17 +82,76 @@ def decide_refund(approval_id: str, decision: str, data: ApprovalDecision, db: S
 
 @router.get('/tickets', dependencies=[Depends(require_support)])
 def list_tickets(db: Session = Depends(get_db)):
-    items = db.scalars(select(Ticket).where(Ticket.status.in_(['WAITING_AGENT', 'PROCESSING', 'WAITING_CONFIRM'])).order_by(Ticket.updated_at_ms.desc()).limit(100)).all()
+    items = db.scalars(select(Ticket).where(Ticket.status.in_(['WAITING_AGENT', 'PROCESSING', 'ON_HOLD', 'WAITING_CONFIRM'])).order_by(Ticket.updated_at_ms.desc(), Ticket.id.desc()).limit(100)).all()
     return [ticket_view(t) for t in items]
 
 
-@router.get('/tickets/{ticket_id}/messages', dependencies=[Depends(require_support)])
-def messages(ticket_id: str, db: Session = Depends(get_db)):
+@router.get('/overview', dependencies=[Depends(require_support)])
+def overview(db: Session = Depends(get_db)):
+    counts = dict(db.execute(select(Ticket.status, func.count()).group_by(Ticket.status)).all())
+    pending = db.scalar(select(func.count()).select_from(ApprovalRequest).where(
+        ApprovalRequest.type == 'REFUND', ApprovalRequest.status == 'PENDING'))
+    failed = db.scalar(select(func.count()).select_from(ApprovalRequest).where(
+        ApprovalRequest.type == 'REFUND', ApprovalRequest.status == 'APPROVED',
+        ApprovalRequest.execution_status == 'EXECUTE_FAILED'))
+    return {'waiting': counts.get('WAITING_AGENT', 0), 'processing': counts.get('PROCESSING', 0),
+            'onHold': counts.get('ON_HOLD', 0), 'waitingConfirm': counts.get('WAITING_CONFIRM', 0),
+            'pendingRefunds': pending, 'failedRefunds': failed}
+
+
+@router.get('/tickets/{ticket_id}', dependencies=[Depends(require_support)])
+def ticket_detail(ticket_id: str, db: Session = Depends(get_db)):
     ticket = db.get(Ticket, ticket_id)
     if not ticket:
         raise HTTPException(404, '工单不存在')
-    items = db.scalars(select(Message).where(Message.ticket_id == ticket_id).order_by(Message.id).limit(200)).all()
-    return [message_view(m) for m in items]
+    events = db.scalars(select(TicketEvent).where(TicketEvent.ticket_id == ticket_id)
+                        .order_by(TicketEvent.id)).all()
+    return {'ticket': ticket_view(ticket), 'events': [event_view(event) for event in events]}
+
+
+@router.get('/tickets/{ticket_id}/messages', dependencies=[Depends(require_support)])
+def messages(ticket_id: str, before_id: int | None = Query(default=None, alias='beforeId', gt=0),
+             limit: int = Query(default=50, ge=1, le=200), db: Session = Depends(get_db)):
+    ticket = db.get(Ticket, ticket_id)
+    if not ticket:
+        raise HTTPException(404, '工单不存在')
+    query = select(Message).where(Message.ticket_id == ticket_id)
+    if before_id is not None:
+        query = query.where(Message.id < before_id)
+    items = db.scalars(query.order_by(Message.id.desc()).limit(limit)).all()
+    return [message_view(m) for m in reversed(items)]
+
+
+@router.post('/tickets/{ticket_id}/hold', dependencies=[Depends(require_support)])
+@router.post('/tickets/{ticket_id}/resume', dependencies=[Depends(require_support)])
+@router.post('/tickets/{ticket_id}/transfer', dependencies=[Depends(require_support)])
+async def transition(ticket_id: str, request: Request, db: Session = Depends(get_db)):
+    action = request.url.path.rsplit('/', 1)[-1]
+    transitions = {'hold': ('PROCESSING', 'ON_HOLD', 'HOLD'),
+                   'resume': ('ON_HOLD', 'PROCESSING', 'RESUME'),
+                   'transfer': (None, 'WAITING_AGENT', 'TRANSFER')}
+    if action not in transitions:
+        raise HTTPException(404, '操作不存在')
+    source, target, event_type = transitions[action]
+    # 锁住工单，确保状态与事件作为一个事务提交；单坐席开发凭证只能处理本坐席的工单。
+    ticket = db.scalar(select(Ticket).where(Ticket.id == ticket_id).with_for_update())
+    valid_states = (source,) if source else ('PROCESSING', 'ON_HOLD')
+    if not ticket:
+        raise HTTPException(404, '工单不存在')
+    if ticket.status not in valid_states or ticket.assignee != 'local-support':
+        raise HTTPException(409, '当前工单状态不允许此操作')
+    previous, timestamp = ticket.status, now_ms()
+    ticket.status, ticket.updated_at_ms = target, timestamp
+    if action == 'transfer':
+        ticket.assignee = None
+    event = TicketEvent(ticket_id=ticket.id, event_type=event_type, from_status=previous,
+                        to_status=target, actor_type='AGENT', created_at_ms=timestamp)
+    db.add(event)
+    db.commit()
+    await connections.publish(ticket.user_id, {'type': 'ticket_event', 'data': {'ticketId': ticket.id,
+        'eventId': event.id, 'eventType': event_type, 'fromStatus': previous,
+        'toStatus': target, 'actorType': 'AGENT', 'ts': timestamp}})
+    return ticket_view(ticket)
 
 
 @router.post('/tickets/{ticket_id}/claim', dependencies=[Depends(require_support)])
