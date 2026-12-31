@@ -14,6 +14,26 @@ from .presentation import message_view
 from .security import user_from_token
 
 router = APIRouter()
+MAX_CHAT_BYTES = 65535
+
+
+def valid_chat_key(value: object, max_chars: int) -> bool:
+    if not isinstance(value, str) or not 1 <= len(value) <= max_chars:
+        return False
+    try:
+        value.encode('utf-8')
+        return True
+    except UnicodeEncodeError:
+        return False
+
+def valid_chat_content(content: object) -> bool:
+    if not isinstance(content, str) or len(content) > MAX_CHAT_BYTES or not content.strip():
+        return False
+    try:
+        return len(content.encode('utf-8')) <= MAX_CHAT_BYTES
+    except UnicodeEncodeError:
+        return False
+
 REFUND_REQUEST = re.compile(r'(我要|我想|申请|帮我|需要).{0,6}(退款|退钱)')
 REFUND_INFORMATION = re.compile(r'(退款|退钱).{0,4}(进度|状态|到账|规则|政策|时间|多久)')
 
@@ -67,6 +87,9 @@ async def user_socket(ws: WebSocket):
                 except HTTPException:
                     await ws.close(code=1008)
                     return
+            if not isinstance(frame, dict):
+                await ws.send_json({'type': 'error', 'data': {'message': '消息格式不正确', 'acceptance': 'REJECTED'}})
+                continue
             if frame.get('type') == 'ping':
                 await ws.send_json({'type': 'pong', 'data': {}})
                 continue
@@ -74,8 +97,10 @@ async def user_socket(ws: WebSocket):
                 continue
             data = frame['data']
             session_id, content, client_id = data.get('sessionId'), data.get('content'), data.get('clientMsgId')
-            if not isinstance(session_id, str) or not isinstance(content, str) or not content.strip() or len(content.encode('utf-8')) > 65535 or not isinstance(client_id, str) or not 1 <= len(client_id) <= 80:
-                await ws.send_json({'type': 'error', 'data': {'message': '消息格式不正确', 'sessionId': session_id, 'clientMsgId': client_id, 'acceptance': 'REJECTED'}})
+            if not valid_chat_key(session_id, 40) or not valid_chat_content(content) or not valid_chat_key(client_id, 80):
+                await ws.send_json({'type': 'error', 'data': {'message': '消息格式不正确',
+                    'sessionId': session_id if valid_chat_key(session_id, 40) else None,
+                    'clientMsgId': client_id if valid_chat_key(client_id, 80) else None, 'acceptance': 'REJECTED'}})
                 continue
             with SessionLocal() as db:
                 ticket = db.scalar(select(Ticket).where(Ticket.session_id == session_id, Ticket.user_id == user_id).with_for_update())

@@ -226,12 +226,37 @@ const scrollBox = ref<HTMLElement | null>(null)
 const sessionStorageKey = computed(() => `chat-session-${auth.userId}`)
 const ticketStorageKey = computed(() => `chat-ticket-${auth.userId}`)
 
+const MAX_CHAT_BYTES = 65535
+const utf8Encoder = new TextEncoder()
+
+function hasUnpairedSurrogate(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const current = value.charCodeAt(index)
+    if (current >= 0xd800 && current <= 0xdbff) {
+      const next = value.charCodeAt(index + 1)
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true
+      index++
+    } else if (current >= 0xdc00 && current <= 0xdfff) {
+      return true
+    }
+  }
+  return false
+}
+
+const messageValidationError = computed(() => {
+  const content = buildMessageWithAttachments(inputContent.value)
+  if (content.length > MAX_CHAT_BYTES) return '消息和附件内容合计过长，请减少文字或移除附件。'
+  if (hasUnpairedSurrogate(content)) return '消息包含无法发送的字符，请删除后重试。'
+  if (utf8Encoder.encode(content).length > MAX_CHAT_BYTES) return '消息和附件内容合计过长，请减少文字或移除附件。'
+  return ''
+})
 const canSend = computed(
   () =>
     wsConnected.value &&
     !!sessionId.value &&
     (inputContent.value.trim().length > 0 || attachments.value.some(item => item.status === 'success')) &&
     !attachmentBlocked.value &&
+    !messageValidationError.value &&
     !ended.value &&
     !delivery.isPending(buildMessageWithAttachments(inputContent.value)),
 )
@@ -1282,6 +1307,7 @@ onUnmounted(() => {
           class="attachment-note" role="status">表格公式只读取缓存结果，数值和日期保留原始值。</p>
         <p v-if="attachments.some((item) => item.status === 'success' && /\.pdf$/i.test(item.name))"
           class="attachment-note" role="status">PDF 可能包含隐藏文字；扫描图片暂不支持识别。</p>
+        <p v-if="messageValidationError" class="message-validation-error" role="alert">{{ messageValidationError }}</p>
         <p v-if="attachmentBlocked" class="attachment-warning" role="status">
           请等待附件上传完成，或移除失败附件
         </p>
@@ -1423,7 +1449,7 @@ onUnmounted(() => {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.attachment-error { color: #b42318; font-size: 12px; overflow-wrap: anywhere; }
+.attachment-error, .message-validation-error { color: #b42318; font-size: 12px; overflow-wrap: anywhere; }
 .attachment-note { color: #59687c; font-size: 12px; overflow-wrap: anywhere; }
 
 .attachment-warning {

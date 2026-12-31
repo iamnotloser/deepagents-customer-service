@@ -3028,3 +3028,35 @@ def test_pdf_upload_releases_request_database_connection_before_worker(client, m
     response = client.post('/api/customer/attachment', headers=headers(owner),
                            files={'file': ('test.pdf', b'PDF fixture', 'application/pdf')})
     assert response.status_code == 200 and observed == [0]
+
+
+def test_user_socket_rejects_invalid_frames_and_preserves_valid_utf8_boundary(client):
+    owner = signup(client, 'socket-byte-boundary')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    with client.websocket_connect('/ws/user?token=' + owner['token']) as ws:
+        ws.send_json(['not', 'an', 'object'])
+        assert ws.receive_json()['data']['acceptance'] == 'REJECTED'
+        for data in [
+            {'sessionId': session['sessionId'], 'clientMsgId': 'too-large', 'content': '😀' * 16384},
+            {'sessionId': session['sessionId'], 'clientMsgId': 'large-ascii', 'content': 'a' * 65536},
+            {'sessionId': session['sessionId'], 'clientMsgId': 'bad-content', 'content': 'x\ud800'},
+            {'sessionId': session['sessionId'], 'clientMsgId': 'bad-\ud800', 'content': 'hello'},
+            {'sessionId': 'bad-\ud800', 'clientMsgId': 'bad-session', 'content': 'hello'},
+        ]:
+            ws.send_json({'type': 'chat', 'data': data})
+            result = ws.receive_json()
+            assert result['type'] == 'error' and result['data']['acceptance'] == 'REJECTED'
+            if data['clientMsgId'] == 'bad-\ud800':
+                assert result['data']['clientMsgId'] is None
+            if data['sessionId'] == 'bad-\ud800':
+                assert result['data']['sessionId'] is None
+        ws.send_json({'type': 'ping'})
+        assert ws.receive_json()['type'] == 'pong'
+        valid = '😀' * 16383 + 'abc'
+        assert len(valid.encode('utf-8')) == 65535
+        ws.send_json({'type': 'chat', 'data': {'sessionId': session['sessionId'], 'clientMsgId': 'boundary', 'content': valid}})
+        assert ws.receive_json()['type'] == 'chat_accepted'
+        assert ws.receive_json()['type'] == 'chat_done'
+    with SessionLocal() as db:
+        rows = db.query(Message).filter(Message.session_id == session['sessionId'], Message.sender_type == 'USER').all()
+        assert len(rows) == 1 and rows[0].content == valid

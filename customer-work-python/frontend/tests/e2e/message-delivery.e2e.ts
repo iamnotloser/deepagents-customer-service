@@ -831,3 +831,23 @@ for (const width of [390, 1440]) {
     expect(fixture.unexpected).toEqual([])
   })
 }
+
+for (const width of [390, 1440]) {
+  test(`聊天内容按 UTF-8 大小限制并在 ${width}px 保留草稿`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    const fixture = await installConversation(page)
+    const input = page.getByLabel('消息内容')
+    const send = page.getByRole('button', { name: '发送', exact: true })
+    await input.fill('😀'.repeat(16384))
+    await expect(page.locator('.message-validation-error')).toContainText('合计过长')
+    await expect(send).toBeDisabled()
+    expect(fixture.commands).toHaveLength(0)
+    const valid = '😀'.repeat(16383) + 'abc'
+    await input.fill(valid)
+    await expect(send).toBeEnabled()
+    await send.click()
+    await expect.poll(() => fixture.commands.length).toBe(1)
+    expect(fixture.commands[0]!.content).toBe(valid)
+    expect(fixture.unexpected).toEqual([])
+  })
+}
