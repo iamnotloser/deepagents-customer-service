@@ -97,6 +97,17 @@ test('原运营后台与隔离 Python 后端完成登录、接单和回复', asy
     await page.getByRole('dialog').getByRole('button', { name: '确认已付款' }).click()
     await expect(page.getByRole('dialog')).not.toBeVisible()
     await expect(row).toContainText('已付款')
+    await page.getByRole('tab', { name: /售后申请/ }).click()
+    const returnRow = page.locator('.el-table__body tr:visible').filter({ hasText: 'RT-test' })
+    await returnRow.getByRole('button', { name: '通过', exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: '确认通过' }).click()
+    await expect(page.getByRole('dialog')).not.toBeVisible()
+    await page.getByRole('tab', { name: /发票申请/ }).click()
+    const invoiceRow = page.locator('.el-table__body tr:visible').filter({ hasText: '联调测试抬头' })
+    await invoiceRow.getByRole('button', { name: '登记开票' }).click()
+    await page.getByRole('dialog').getByLabel('发票号码').fill('TEST-INVOICE-1')
+    await page.getByRole('dialog').getByRole('button', { name: '确认已开票' }).click()
+    await expect(page.getByRole('dialog')).not.toBeVisible()
   } finally {
     backend.kill()
     await new Promise<void>((done) => {

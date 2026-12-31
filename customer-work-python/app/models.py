@@ -177,3 +177,33 @@ class ApprovalRequest(Base):
     executed_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
     executed_at_ms: Mapped[int] = mapped_column(BigInteger, default=0)
     write_back_status: Mapped[str] = mapped_column(String(16), default='NONE')
+
+
+class AfterSalesRequest(Base):
+    """订单的退款、退货或换货申请；有关联审批单时不能绕开审批处理。"""
+    __tablename__ = 'after_sales_requests'
+    refund_no: Mapped[str] = mapped_column(String(40), primary_key=True)
+    order_id: Mapped[str] = mapped_column(ForeignKey('demo_orders.id'), index=True)
+    type: Mapped[str] = mapped_column(String(20), index=True)
+    status: Mapped[str] = mapped_column(String(20), index=True, default='PENDING')
+    amount: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    new_spec: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+    operator: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    handle_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    handled_at_ms: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class InvoiceRequest(Base):
+    """发票申请及人工登记的处理结果，不直接连接开票服务。"""
+    __tablename__ = 'invoice_requests'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    order_id: Mapped[str] = mapped_column(ForeignKey('demo_orders.id'), index=True)
+    invoice_title: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), index=True, default='PENDING')
+    invoice_no: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    operator: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    handle_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+    handled_at_ms: Mapped[int] = mapped_column(BigInteger, default=0)

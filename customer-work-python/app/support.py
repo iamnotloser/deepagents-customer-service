@@ -62,6 +62,8 @@ def decide_refund_for(approval_id: str, decision: str, data: ApprovalDecision, o
     item = db.get(ApprovalRequest, approval_id)
     if item is None or item.type != 'REFUND':
         raise HTTPException(404, '审批单不存在')
+    if item.refund_no is not None:
+        raise HTTPException(503, '关联售后工单的审批回写尚未接入')
     note = data.note.strip()
     if decision == 'deny' and not note:
         raise HTTPException(400, '请填写拒绝原因')

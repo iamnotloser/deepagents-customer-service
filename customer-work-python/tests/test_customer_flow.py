@@ -24,7 +24,7 @@ from app import admin, admin_security, agent, attachments, avatars, customer
 from app.admin_captcha import CaptchaStore
 from app.db import Base, SessionLocal, engine
 from app.main import app
-from app.models import AdminAccount, ApprovalRequest, ChatAttachment, CsatSurvey, Message, Order, SlotFillingProgress, User
+from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, ChatAttachment, CsatSurvey, InvoiceRequest, Message, Order, SlotFillingProgress, User
 from app.security import passwords, user_from_token
 from scripts import bootstrap_admin
 
@@ -494,9 +494,9 @@ def test_admin_after_sales_approval_and_manual_recording(client):
     root = '/api/ticket/after-sales'
     path = f'{root}/approvals/{approval_id}'
     assert client.get(root + '/approvals').status_code == 401
-    assert client.get(root + '/summary', headers=agent_auth).status_code == 503
-    assert client.get(root + '/requests', headers=agent_auth).status_code == 503
-    assert client.get(root + '/invoices', headers=agent_auth).status_code == 503
+    assert client.get(root + '/summary', headers=agent_auth).json()['data'] == {'approvals': 1, 'requests': 0, 'invoices': 0}
+    assert client.get(root + '/requests', headers=agent_auth).json()['data']['items'] == []
+    assert client.get(root + '/invoices', headers=agent_auth).json()['data']['items'] == []
     rows = client.get(root + '/approvals', headers=agent_auth, params={'status': 'PENDING'}).json()['data']
     assert rows['total'] == 1 and rows['items'][0]['id'] == approval_id
     assert client.post(path + '/approve', headers=agent_auth, json={}).status_code == 403
@@ -535,6 +535,53 @@ def test_admin_refuses_payment_record_when_linked_after_sales_is_unavailable(cli
     assert client.post(path + '/sync', headers=auth).status_code == 409
     with SessionLocal() as db:
         assert db.get(ApprovalRequest, 'AP-linked').execution_status == 'EXECUTE_FAILED'
+
+
+def test_after_sales_requests_and_invoices_follow_state_and_permissions(client):
+    owner = signup(client, 'sales-request-owner')
+    seed_order(owner['userId'], '20260616001')
+    with SessionLocal() as db:
+        manager = AdminAccount(id='ADM-sales', username='sales-manager', password_hash=passwords.hash('test-sales-password'),
+                               nickname='处理人', role='ADMIN', enabled=True, session_epoch=0)
+        agent = AdminAccount(id='ADM-sales-read', username='sales-reader', password_hash=passwords.hash('test-sales-reader'),
+                             nickname='只读坐席', role='AGENT', enabled=True, session_epoch=0)
+        direct = AfterSalesRequest(refund_no='RT-1', order_id='20260616001', type='RETURN', status='PENDING',
+                                   reason='尺寸不合适', created_at_ms=10, handled_at_ms=0)
+        linked = AfterSalesRequest(refund_no='RF-1', order_id='20260616001', type='REFUND', status='PENDING',
+                                   reason='退款', created_at_ms=11, handled_at_ms=0)
+        approval = ApprovalRequest(id='AP-linked-sales', type='REFUND', session_id='sales-session',
+                                   order_id='20260616001', refund_no='RF-1', status='PENDING', created_at_ms=12)
+        invoice = InvoiceRequest(order_id='20260616001', invoice_title='测试抬头', status='PENDING',
+                                 created_at_ms=13, handled_at_ms=0)
+        denied_invoice = InvoiceRequest(order_id='20260616001', invoice_title='另一抬头', status='PENDING',
+                                        created_at_ms=14, handled_at_ms=0)
+        db.add_all([manager, agent, direct, linked, approval, invoice, denied_invoice])
+        db.commit()
+        invoice_id, denied_id = invoice.id, denied_invoice.id
+        auth = {'Authorization': admin_security.issue_admin_token(manager)}
+        reader = {'Authorization': admin_security.issue_admin_token(agent)}
+    root = '/api/ticket/after-sales'
+    assert client.get(root + '/summary', headers=reader).json()['data'] == {'approvals': 1, 'requests': 1, 'invoices': 2}
+    rows = client.get(root + '/requests', headers=reader, params={'type': 'REFUND'}).json()['data']
+    assert rows['total'] == 1 and rows['items'][0]['approvalId'] == 'AP-linked-sales'
+    assert client.post(root + '/requests/RT-1/approve', headers=reader, json={}).status_code == 403
+    assert client.post(root + '/requests/RF-1/approve', headers=auth, json={}).status_code == 409
+    assert client.post(root + '/approvals/AP-linked-sales/approve', headers=auth, json={}).status_code == 503
+    assert client.post(root + '/requests/RT-1/deny', headers=auth, json={'note': ' '}).status_code == 400
+    approved = client.post(root + '/requests/RT-1/approve', headers=auth, json={'note': '确认退货'})
+    assert approved.status_code == 200 and approved.json()['data']['status'] == 'APPROVED'
+    assert client.post(root + '/requests/RT-1/approve', headers=auth, json={}).status_code == 409
+    completed = client.post(root + '/requests/RT-1/complete', headers=auth, json={'note': '已验收'})
+    assert completed.json()['data']['status'] == 'COMPLETED'
+    assert completed.json()['data']['operator'] == 'ADM-sales'
+    assert client.post(f'{root}/invoices/{invoice_id}/issue', headers=reader, json={'invoiceNo': 'INV-1'}).status_code == 403
+    assert client.post(f'{root}/invoices/{invoice_id}/issue', headers=auth, json={'invoiceNo': ' '}).status_code == 400
+    issued = client.post(f'{root}/invoices/{invoice_id}/issue', headers=auth, json={'invoiceNo': 'INV-1'})
+    assert issued.json()['data']['status'] == 'ISSUED' and issued.json()['data']['invoiceNo'] == 'INV-1'
+    assert client.post(f'{root}/invoices/{invoice_id}/issue', headers=auth, json={'invoiceNo': 'INV-2'}).status_code == 409
+    assert client.post(f'{root}/invoices/{denied_id}/reject', headers=auth, json={'note': ''}).status_code == 400
+    assert client.post(f'{root}/invoices/{denied_id}/reject', headers=auth, json={'note': '资料不全'}).json()['data']['status'] == 'REJECTED'
+    assert client.get(root + '/summary', headers=auth).json()['data'] == {'approvals': 1, 'requests': 0, 'invoices': 0}
 
 
 def test_support_refund_rejects_foreign_order_and_records_denial(client):

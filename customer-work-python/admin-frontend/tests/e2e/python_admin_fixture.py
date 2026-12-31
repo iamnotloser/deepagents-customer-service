@@ -14,7 +14,7 @@ import uvicorn
 from app import admin_captcha
 from app.db import Base, SessionLocal, engine
 from app.main import app
-from app.models import AdminAccount, ApprovalRequest, Message, Order, Ticket, User
+from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, InvoiceRequest, Message, Order, Ticket, User
 from app.security import passwords
 
 # The deterministic challenge exists only inside this isolated test process.
@@ -33,6 +33,10 @@ with SessionLocal() as db:
     db.add(ApprovalRequest(id='AP-test', type='REFUND', session_id='S-test', order_id='20260615001',
                            reason='联调测试原因', status='PENDING', created_at_ms=1700000000002,
                            decided_at_ms=0, execution_status='NOT_APPLICABLE', execution_attempts=0))
+    db.add(AfterSalesRequest(refund_no='RT-test', order_id='20260615001', type='RETURN', status='PENDING',
+                             reason='测试退货', created_at_ms=1700000000003, handled_at_ms=0))
+    db.add(InvoiceRequest(order_id='20260615001', invoice_title='联调测试抬头', status='PENDING',
+                          created_at_ms=1700000000004, handled_at_ms=0))
     db.add(Message(message_id='MSG-test', session_id='S-test', ticket_id='T-test', sender_type='USER',
                    sender_id='U-test', content='我希望申请退款', created_at_ms=1700000000001))
     db.commit()
