@@ -287,6 +287,53 @@ def test_agent_delivery_identity_store_failure_does_not_undo_customer_handoff(cl
         assert closed.value.code == 1011
 
 
+def test_ticket_assist_is_scoped_to_actual_history_and_invalidates_version(client):
+    user = signup(client, 'assist-customer')
+    other = signup(client, 'assist-other-customer')
+    session = client.post('/api/customer/user/sessions', headers=headers(user)).json()
+    other_session = client.post('/api/customer/user/sessions', headers=headers(other)).json()
+    with SessionLocal() as db:
+        account = AdminAccount(id='ADM-assist', username='assist-agent', password_hash=passwords.hash('test-assist-password'),
+                               nickname='坐席', role='AGENT', enabled=True, session_epoch=0)
+        db.add(account)
+        db.commit()
+        auth = {'Authorization': admin_security.issue_admin_token(account)}
+    path = f"/api/ticket/{session['ticketId']}"
+    assert client.get(path + '/assist').status_code == 401
+    assert client.get(path + '/assist', headers=headers(user)).status_code == 401
+    empty = client.get(path + '/assist', headers=auth).json()['data']['summary']
+    assert empty['oneLineSummary'] == '暂无会话历史' and empty['evidence']['sources'] == []
+    assert client.get('/api/ticket/missing/assist', headers=auth).status_code == 404
+    assert client.get(path + '/execution', headers=auth).json()['data'] == {
+        'ticketId': session['ticketId'], 'dialogStage': None, 'recorded': False, 'complete': False, 'steps': [],
+    }
+    with SessionLocal() as db:
+        db.add_all([Message(message_id=f'assist-{i}', session_id=session['sessionId'], ticket_id=session['ticketId'],
+                            sender_type='BOT', content='早期消息', created_at_ms=i) for i in range(30)])
+        db.add(Message(message_id='assist-long', session_id=session['sessionId'], ticket_id=session['ticketId'],
+                       sender_type='BOT', content='😀' * 7000, created_at_ms=31))
+        db.add(Message(message_id='assist-user', session_id=session['sessionId'], ticket_id=session['ticketId'],
+                       sender_type='USER', sender_id=user['userId'], content='我希望申请退款', created_at_ms=32))
+        db.add(Message(message_id='assist-other', session_id=other_session['sessionId'], ticket_id=other_session['ticketId'],
+                       sender_type='USER', sender_id=other['userId'], content='其他客户的私密信息', created_at_ms=33))
+        db.commit()
+    first = client.get(path + '/assist', headers=auth).json()['data']['summary']
+    assert first['fromModel'] is False and first['userIntent'] == '我希望申请退款'
+    assert '核对' in first['suggestedReply'] and '到账' in first['suggestedNextStep']
+    assert first['evidence']['historyLimit'] == 30 and first['evidence']['truncated'] is True
+    assert first['evidence']['sources'][0]['truncated'] is True
+    assert '其他客户的私密信息' not in str(first)
+    assert first['evidence']['version'].startswith('summary-v1:')
+    assert client.get(path + '/assist', headers=auth).json()['data']['summary']['evidence']['version'] == first['evidence']['version']
+    with SessionLocal() as db:
+        db.add(Message(message_id='assist-new', session_id=session['sessionId'], ticket_id=session['ticketId'],
+                       sender_type='USER', sender_id=user['userId'], content='物流在哪里', created_at_ms=34))
+        db.commit()
+    updated = client.get(path + '/assist', headers=auth).json()['data']['summary']
+    assert updated['evidence']['version'] != first['evidence']['version']
+    assert '物流' in updated['suggestedReply']
+
+
 def test_admin_invalid_slider_track_consumes_challenge(client, monkeypatch):
     store = CaptchaStore()
     now = [10.0]

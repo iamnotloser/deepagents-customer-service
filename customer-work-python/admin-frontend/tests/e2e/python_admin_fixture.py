@@ -14,7 +14,7 @@ import uvicorn
 from app import admin_captcha
 from app.db import Base, SessionLocal, engine
 from app.main import app
-from app.models import AdminAccount, Ticket, User
+from app.models import AdminAccount, Message, Ticket, User
 from app.security import passwords
 
 # The deterministic challenge exists only inside this isolated test process.
@@ -28,6 +28,8 @@ with SessionLocal() as db:
                 nickname='测试用户', phone='', session_epoch=0))
     db.add(Ticket(id='T-test', session_id='S-test', user_id='U-test', title='联调测试工单', category='CONSULT',
                   priority='NORMAL', status='WAITING_AGENT', created_at_ms=1700000000000, updated_at_ms=1700000000000))
+    db.add(Message(message_id='MSG-test', session_id='S-test', ticket_id='T-test', sender_type='USER',
+                   sender_id='U-test', content='我希望申请退款', created_at_ms=1700000000001))
     db.commit()
 
 uvicorn.run(app, host='127.0.0.1', port=port, log_level='warning')

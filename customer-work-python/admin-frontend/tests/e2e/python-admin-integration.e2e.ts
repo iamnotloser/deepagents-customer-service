@@ -69,6 +69,8 @@ test('原运营后台与隔离 Python 后端完成登录、接单和回复', asy
     await page.getByRole('button', { name: '打开工单：联调测试工单' }).click()
     const information = page.getByRole('button', { name: '工单信息', exact: true })
     if (await information.isVisible()) await information.click()
+    await expect(page.getByText('用户最新诉求：我希望申请退款')).toBeVisible()
+    await expect(page.getByText('我会先核对您的订单和退款进度。', { exact: false })).toBeVisible()
     await page.getByRole('button', { name: '接入工单', exact: true }).click()
     const drawer = page.getByRole('dialog', { name: '工单信息' })
     if (await drawer.isVisible()) await drawer.getByRole('button', { name: '关闭此对话框' }).click()

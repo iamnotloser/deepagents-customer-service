@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import connections, support
+from . import connections, support, ticket_assist
 from .admin import current_admin, result
 from .admin_security import has_permission, issue_agent_ws_token
 from .config import settings
@@ -105,6 +105,24 @@ def messages(ticket_id: str, before_id: int | None = Query(default=None, gt=0, a
              limit: int = Query(default=50, ge=1, le=200),
              _account: AdminAccount = Depends(require('user-ticket:view')), db: Session = Depends(get_db)):
     return result(support.messages(ticket_id, before_id, limit, db))
+
+
+@router.get('/{ticket_id}/assist')
+def assist(ticket_id: str, _account: AdminAccount = Depends(require('user-ticket:view')),
+           db: Session = Depends(get_db)):
+    ticket = db.get(Ticket, ticket_id)
+    if not ticket:
+        raise HTTPException(404, '工单不存在')
+    return result(ticket_assist.read_assist(db, ticket))
+
+
+@router.get('/{ticket_id}/execution')
+def execution(ticket_id: str, _account: AdminAccount = Depends(require('user-ticket:view')),
+              db: Session = Depends(get_db)):
+    if not db.get(Ticket, ticket_id):
+        raise HTTPException(404, '工单不存在')
+    # This Python build does not yet persist agent execution traces or dialog stages.
+    return result({'ticketId': ticket_id, 'dialogStage': None, 'recorded': False, 'complete': False, 'steps': []})
 
 
 @router.get('/{ticket_id}/receipts/{client_id}')
