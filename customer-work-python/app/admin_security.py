@@ -1,0 +1,52 @@
+"""Operator identity primitives; HTTP login is not enabled until its safeguards are implemented."""
+from datetime import datetime, timedelta, timezone
+
+import jwt
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .config import settings
+from .models import AdminAccount
+from .security import passwords
+
+ADMIN_AUDIENCE = 'customer-work-admin'
+ROLE_PERMISSIONS = {
+    'ADMIN': frozenset({'admin:manage', 'ticket:read', 'ticket:write', 'refund:read', 'refund:decide'}),
+    'AGENT': frozenset({'ticket:read', 'ticket:write', 'refund:read'}),
+}
+_DUMMY_PASSWORD_HASH = passwords.hash('not-a-real-account-password')
+
+
+def authenticate(db: Session, username: str, password: str) -> AdminAccount | None:
+    account = db.scalar(select(AdminAccount).where(AdminAccount.username == username))
+    verified = passwords.verify(password, account.password_hash if account else _DUMMY_PASSWORD_HASH)
+    if not verified or not account or not account.enabled or account.role not in ROLE_PERMISSIONS:
+        return None
+    return account
+
+
+def issue_admin_token(account: AdminAccount) -> str:
+    if len(settings.jwt_secret) < 32:
+        raise RuntimeError('JWT_SECRET must contain at least 32 characters')
+    if not account.enabled or account.role not in ROLE_PERMISSIONS:
+        raise ValueError('account is not eligible for a session')
+    return jwt.encode({'sub': account.id, 'epoch': account.session_epoch, 'aud': ADMIN_AUDIENCE,
+                       'exp': datetime.now(timezone.utc) + timedelta(hours=8)},
+                      settings.jwt_secret, algorithm='HS256')
+
+
+def admin_from_token(db: Session, token: str) -> AdminAccount:
+    try:
+        claims = jwt.decode(token, settings.jwt_secret, algorithms=['HS256'], audience=ADMIN_AUDIENCE,
+                            options={'require': ['sub', 'epoch', 'aud', 'exp']})
+        account = db.get(AdminAccount, claims['sub'])
+        if not account or not account.enabled or account.session_epoch != claims['epoch'] or account.role not in ROLE_PERMISSIONS:
+            raise ValueError('invalid account')
+        return account
+    except (jwt.InvalidTokenError, ValueError, KeyError):
+        raise HTTPException(401, '后台登录已失效') from None
+
+
+def has_permission(account: AdminAccount, permission: str) -> bool:
+    return permission in ROLE_PERMISSIONS.get(account.role, frozenset())

@@ -15,12 +15,15 @@ TEST_AVATAR_DIR = Path(tempfile.gettempdir()) / f'customer-work-test-avatars-{uu
 os.environ['AVATAR_DIR'] = TEST_AVATAR_DIR.as_posix()
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from app import agent, attachments, avatars, customer
+from app import admin_security, agent, attachments, avatars, customer
 from app.db import Base, SessionLocal, engine
 from app.main import app
-from app.models import ApprovalRequest, ChatAttachment, CsatSurvey, Message, Order, SlotFillingProgress, User
+from app.models import AdminAccount, ApprovalRequest, ChatAttachment, CsatSurvey, Message, Order, SlotFillingProgress, User
+from app.security import passwords, user_from_token
+from scripts import bootstrap_admin
 
 
 @pytest.fixture
@@ -43,6 +46,49 @@ def signup(client, username):
     login = client.post('/api/customer/auth/login', json={'username': username, 'password': 'test-password'})
     assert login.status_code == 200
     return login.json()
+
+
+def test_admin_identity_is_separate_and_permissions_refresh(client):
+    customer_login = signup(client, 'identity-user')
+    with SessionLocal() as db:
+        account = AdminAccount(id='ADM-test', username='operator', password_hash=passwords.hash('long-password-123'),
+                               nickname='坐席', role='AGENT', enabled=True, session_epoch=0)
+        db.add(account)
+        db.commit()
+        assert admin_security.authenticate(db, 'operator', 'wrong') is None
+        assert admin_security.authenticate(db, 'operator', 'long-password-123').id == account.id
+        token = admin_security.issue_admin_token(account)
+        assert admin_security.has_permission(admin_security.admin_from_token(db, token), 'ticket:write')
+        assert not admin_security.has_permission(account, 'refund:decide')
+        with pytest.raises(HTTPException) as user_token_error:
+            admin_security.admin_from_token(db, customer_login['token'])
+        assert user_token_error.value.status_code == 401
+        with pytest.raises(HTTPException) as admin_token_error:
+            user_from_token(db, token)
+        assert admin_token_error.value.status_code == 401
+        account.role = 'ADMIN'
+        db.commit()
+        assert admin_security.has_permission(admin_security.admin_from_token(db, token), 'refund:decide')
+        account.session_epoch += 1
+        db.commit()
+        with pytest.raises(HTTPException) as revoked:
+            admin_security.admin_from_token(db, token)
+        assert revoked.value.status_code == 401
+        account.enabled = False
+        db.commit()
+        assert admin_security.authenticate(db, 'operator', 'long-password-123') is None
+
+
+def test_bootstrap_admin_creates_only_first_account_without_default_password(client, monkeypatch):
+    monkeypatch.setattr('builtins.input', lambda _: 'first-admin')
+    monkeypatch.setattr(bootstrap_admin, 'getpass', lambda _: 'strong-local-password')
+    bootstrap_admin.main()
+    with SessionLocal() as db:
+        admin = admin_security.authenticate(db, 'first-admin', 'strong-local-password')
+        assert admin and admin.role == 'ADMIN'
+        assert admin.password_hash != 'strong-local-password'
+    with pytest.raises(SystemExit, match='已有后台账号'):
+        bootstrap_admin.main()
 
 
 def headers(login):

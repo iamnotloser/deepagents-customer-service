@@ -15,6 +15,18 @@ class User(Base):
     session_epoch: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class AdminAccount(Base):
+    """后台身份与客户身份分表，权限在服务端决定。"""
+    __tablename__ = 'admin_accounts'
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    username: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(256))
+    nickname: Mapped[str] = mapped_column(String(80))
+    role: Mapped[str] = mapped_column(String(32))
+    enabled: Mapped[bool] = mapped_column(default=True)
+    session_epoch: Mapped[int] = mapped_column(Integer, default=0)
+
+
 class Ticket(Base):
     __tablename__ = 'tickets'
     id: Mapped[str] = mapped_column(String(40), primary_key=True)

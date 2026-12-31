@@ -1,0 +1,25 @@
+"""Run the versioned migration against a disposable database, never the user's database."""
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+
+
+def test_admin_migration_upgrade_and_downgrade(tmp_path):
+    project = Path(__file__).resolve().parents[1]
+    database = tmp_path / 'migration.db'
+    env = dict(os.environ, DATABASE_URL='sqlite:///' + database.as_posix())
+    def alembic(*args):
+        result = subprocess.run([sys.executable, '-m', 'alembic', *args], cwd=project,
+                                env=env, capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+
+    alembic('upgrade', 'head')
+    with sqlite3.connect(database) as connection:
+        columns = {row[1] for row in connection.execute('PRAGMA table_info(admin_accounts)')}
+        assert {'id', 'username', 'password_hash', 'role', 'enabled', 'session_epoch'} <= columns
+        assert connection.execute('SELECT count(*) FROM admin_accounts').fetchone()[0] == 0
+    alembic('downgrade', '9a3f4c7b2e11')
+    with sqlite3.connect(database) as connection:
+        assert not connection.execute("SELECT name FROM sqlite_master WHERE name='admin_accounts'").fetchall()
