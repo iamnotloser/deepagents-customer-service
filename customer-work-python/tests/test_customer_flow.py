@@ -1790,3 +1790,37 @@ def test_avatar_resource_rejects_traversal_and_missing_files(client):
     for unsafe in ('../escape.png', '..\\escape.png', '/absolute.png'):
         with pytest.raises(avatars.AvatarValidationError):
             avatars.resolve_avatar_path(unsafe)
+
+
+def test_customer_return_exchange_intake_is_owned_idempotent_and_visible_to_admin(client):
+    owner = signup(client, 'intake-owner')
+    other = signup(client, 'intake-other')
+    order_id = client.get('/api/customer/user/orders', headers=headers(owner)).json()[0]['orderId']
+    url = f'/api/customer/user/orders/{order_id}/after-sales'
+    payload = {'requestId': str(uuid4()), 'type': 'EXCHANGE', 'reason': ' 尺码不合适 ', 'newSpec': ' 大号 '}
+    assert client.post(url, json=payload).status_code == 401
+    assert client.post(url, json=payload, headers=headers(other)).status_code == 404
+    assert client.get(url, headers=headers(other)).status_code == 404
+    assert client.post(url, json={**payload, 'newSpec': '  '}, headers=headers(owner)).status_code == 400
+    created = client.post(url, json=payload, headers=headers(owner))
+    assert created.status_code == 200
+    assert created.json()['status'] == 'PENDING'
+    assert created.json()['newSpec'] == '大号'
+    assert client.post(url, json=payload, headers=headers(owner)).json() == created.json()
+    assert client.post(url, json={**payload, 'reason': '不同原因'}, headers=headers(owner)).status_code == 409
+    listed = client.get(url, headers=headers(owner)).json()
+    assert len(listed) == 1 and listed[0]['requestNo'] == created.json()['requestNo']
+    with SessionLocal() as db:
+        account = AdminAccount(id='ADM-intake', username='intake-admin', password_hash='unused',
+                               nickname='坐席', role='ADMIN', enabled=True, session_epoch=0)
+        db.add(account)
+        db.commit()
+        token = admin_security.issue_admin_token(account)
+    admin_headers = {'Authorization': token}
+    requests = client.get('/api/ticket/after-sales/requests', headers=admin_headers).json()['data']['items']
+    assert any(row['refundNo'] == created.json()['requestNo'] for row in requests)
+    request_no = created.json()['requestNo']
+    assert client.post(f'/api/ticket/after-sales/requests/{request_no}/approve', headers=admin_headers, json={'note': '同意'}).status_code == 200
+    assert client.get(url, headers=headers(owner)).json()[0]['status'] == 'APPROVED'
+    returned = client.post(url, headers=headers(owner), json={'requestId': str(uuid4()), 'type': 'RETURN', 'reason': '不需要了'})
+    assert returned.status_code == 200 and returned.json()['type'] == 'RETURN'

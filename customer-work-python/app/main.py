@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pathlib import Path
 from sqlalchemy import text
 
-from . import admin, admin_after_sales, admin_tickets, avatars, customer, socket, support
+from . import admin, admin_after_sales, admin_tickets, avatars, customer, customer_after_sales, socket, support
 from .config import settings
 from .db import engine
 
@@ -34,6 +34,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title='Customer Work Python', lifespan=lifespan)
 app.include_router(customer.router)
+app.include_router(customer_after_sales.router)
 app.include_router(socket.router)
 app.include_router(support.router)
 app.include_router(admin.router)
