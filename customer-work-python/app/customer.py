@@ -5,7 +5,7 @@ import time
 from dataclasses import dataclass
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -22,7 +22,7 @@ from .memory import memory_store
 from .presentation import (
     csat_view, event_view, feedback_view, message_view, order_view, refund_approval_view, ticket_view,
 )
-from .security import current_user, issue_token, passwords
+from .security import current_user, issue_token, passwords, user_from_token
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix='/api/customer')
@@ -342,7 +342,7 @@ def answer_source_preview(session_id: str, message_id: str, source_index: int, r
 REFUND_FORM = 'refund'
 REFUND_APPROVAL_TYPE = 'REFUND'
 # 与 Java SlotFillingForm.ORDER_NO_REGEX 一致：GMLOC 前缀单号或 6 位以上数字。
-REFUND_ORDER_PATTERN = re.compile(r'(GMLOC\w+|\d{6,})', re.ASCII)
+REFUND_ORDER_PATTERN = re.compile(r'(DEMO-[0-9a-f]{32}|GMLOC\w+|\d{6,})', re.ASCII | re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -365,7 +365,8 @@ REFUND_SLOTS: tuple[RefundSlot, ...] = (
 )
 
 
-def submit_refund_form(db: Session, session_id: str, message: str, timestamp: int) -> dict:
+def submit_refund_form(db: Session, session_id: str, message: str, timestamp: int,
+                       *, owner_id: str | None = None, commit: bool = True) -> dict:
     """推进退款表单收集一轮；未收齐保存进度并追问，收齐后清理进度并生成待人工审批退款单。"""
     progress_key = f'{session_id}:{REFUND_FORM}'
     progress = db.scalar(select(SlotFillingProgress).where(SlotFillingProgress.progress_key == progress_key))
@@ -381,6 +382,11 @@ def submit_refund_form(db: Session, session_id: str, message: str, timestamp: in
             value = slot.extract(message)
             if value is not None:
                 collected[slot.name] = value
+    if owner_id and 'orderId' in collected:
+        own_order = db.scalar(select(Order.id).where(Order.id == collected['orderId'], Order.user_id == owner_id))
+        if own_order is None:
+            collected.pop('orderId')
+            collected.pop('reason', None)
     # 3) 第一个必填未填槽位：保存进度并继续追问。
     missing = next((slot for slot in REFUND_SLOTS if slot.name not in collected), None)
     if missing is not None:
@@ -391,7 +397,8 @@ def submit_refund_form(db: Session, session_id: str, message: str, timestamp: in
         progress.asking = missing.name
         progress.collected_json = json.dumps(collected, ensure_ascii=False)
         progress.updated_at_ms = timestamp
-        db.commit()
+        if commit:
+            db.commit()
         return {'sessionId': session_id, 'complete': False, 'nextPrompt': missing.prompt, 'collected': collected}
     # 收齐：清理进度并生成待人工审批退款单；金额与退款单号留待人工审批/执行流程补齐。
     if progress is not None:
@@ -402,22 +409,31 @@ def submit_refund_form(db: Session, session_id: str, message: str, timestamp: in
         status='PENDING', decided_at_ms=0, execution_status='NOT_APPLICABLE', execution_attempts=0,
     )
     db.add(approval)
-    db.commit()
+    if commit:
+        db.commit()
     return {
         'sessionId': session_id,
         'complete': True,
         'collected': collected,
         'approvalId': approval.id,
-        'message': f'信息已收齐，已生成待人工审批退款单 {approval.id}，人工坐席放行后执行打款。',
+        'message': f'信息已收齐，已生成待人工审批退款单 {approval.id}。审批通过不代表退款到账，请以办理进度为准。',
     }
 
 
 @router.post('/forms/refund')
-def collect_refund_form(data: RefundFormInput, db: Session = Depends(get_db)):
-    # Java 基线未把该端点列入用户 JWT 保护路径，Python 保持同样的匿名可调用契约。
+def collect_refund_form(data: RefundFormInput, request: Request, db: Session = Depends(get_db)):
     if not data.message.strip():
         raise HTTPException(400, 'message 不能为空')
     session_id = data.sessionId if data.sessionId and data.sessionId.strip() else f'refund-{uuid4()}'
+    ticket = db.scalar(select(Ticket).where(Ticket.session_id == session_id).with_for_update())
+    if ticket:
+        header = request.headers.get('Authorization', '')
+        if not header.startswith('Bearer '):
+            raise HTTPException(401, '请先登录')
+        user = user_from_token(db, header[7:])
+        if ticket.user_id != user.id:
+            raise HTTPException(404, '会话不存在')
+        return submit_refund_form(db, session_id, data.message, now_ms(), owner_id=user.id)
     return submit_refund_form(db, session_id, data.message, now_ms())
 
 

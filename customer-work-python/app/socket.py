@@ -1,17 +1,20 @@
 import asyncio
+import re
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from . import agent, connections
-from .customer import new_id, now_ms
+from .customer import new_id, now_ms, submit_refund_form
 from .db import SessionLocal
-from .models import Message, Ticket, TicketEvent
+from .models import Message, SlotFillingProgress, Ticket, TicketEvent
 from .presentation import message_view
 from .security import user_from_token
 
 router = APIRouter()
+REFUND_REQUEST = re.compile(r'(我要|我想|申请|帮我|需要).{0,6}(退款|退钱)')
+REFUND_INFORMATION = re.compile(r'(退款|退钱).{0,4}(进度|状态|到账|规则|政策|时间|多久)')
 
 
 @router.websocket('/ws/user')
@@ -56,6 +59,7 @@ async def user_socket(ws: WebSocket):
                     continue
                 duplicate = saved is not None
                 handoff_event = None
+                refund_bot = None
                 if not saved:
                     saved = Message(message_id=new_id('MSG'), session_id=session_id, ticket_id=ticket.id,
                                     sender_type='USER', sender_id=user_id, content=content, client_msg_id=client_id, created_at_ms=now_ms())
@@ -68,6 +72,24 @@ async def user_socket(ws: WebSocket):
                         handoff_event = TicketEvent(ticket_id=ticket.id, event_type='REQUEST_HANDOFF', from_status='AI_SERVING',
                             to_status='WAITING_AGENT', actor_type='USER', note=ticket.handoff_reason, created_at_ms=saved.created_at_ms)
                         db.add(handoff_event)
+                    if ticket.status == 'AI_SERVING':
+                        # 延迟写入，确保消息、槽位和审批单在同一 commit 中成功或回滚。
+                        with db.no_autoflush:
+                            progress = db.get(SlotFillingProgress, f'{session_id}:refund')
+                            refund_reply = None
+                            if progress and content.strip() in ('取消退款', '取消申请', '不退款了'):
+                                db.delete(progress)
+                                refund_reply = '已取消本次退款信息收集，尚未生成审批单。'
+                            elif progress or (REFUND_REQUEST.search(content) and not REFUND_INFORMATION.search(content)):
+                                if len(content) > 4000:
+                                    refund_reply = '退款信息过长，请将本次内容控制在 4000 字以内。'
+                                else:
+                                    form = submit_refund_form(db, session_id, content, now_ms(), owner_id=user_id, commit=False)
+                                    refund_reply = form['message'] if form['complete'] else form['nextPrompt']
+                            if refund_reply:
+                                refund_bot = Message(message_id=new_id('MSG'), session_id=session_id, ticket_id=ticket.id,
+                                                     sender_type='BOT', content=refund_reply, created_at_ms=now_ms())
+                                db.add(refund_bot)
                     try:
                         db.commit()
                     except IntegrityError:
@@ -93,6 +115,13 @@ async def user_socket(ws: WebSocket):
             if status != 'AI_SERVING':
                 await ws.send_json({'type': 'system', 'data': {'content': '已收到消息，请等待人工客服处理。',
                     'sessionId': session_id, 'ticketId': ticket_id, 'ts': now_ms()}})
+                continue
+            if refund_bot is not None:
+                await ws.send_json({'type': 'chat_done', 'data': {'id': refund_bot.id, 'messageId': refund_bot.message_id,
+                    'clientMsgId': client_id, 'sessionId': session_id, 'ticketId': ticket_id, 'content': refund_bot.content,
+                    'ts': refund_bot.created_at_ms, 'finishReason': 'MODEL_STOP', 'traceId': '',
+                    'usage': {'inputTokens': None, 'outputTokens': None, 'cachedTokens': None, 'totalTokens': None, 'timeSeconds': None},
+                    'citations': [], 'taskPlan': []}})
                 continue
             try:
                 reply = await asyncio.wait_for(agent.answer(user_id, history), timeout=90)

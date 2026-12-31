@@ -66,19 +66,85 @@ def seed_order(user_id, order_id, amount='99.00'):
         db.commit()
 
 
-def submit_refund(client, session_id, message):
+def submit_refund(client, session_id, message, user=None):
     body = {'message': message}
     if session_id is not None:
         body['sessionId'] = session_id
-    return client.post('/api/customer/forms/refund', json=body)
+    return client.post('/api/customer/forms/refund', json=body, headers=headers(user) if user else {})
+
+
+def test_refund_chat_end_to_end_and_duplicate_receipt(client, monkeypatch):
+    user = signup(client, 'refund-chat-owner')
+    session = client.post('/api/customer/user/sessions', headers=headers(user)).json()
+    session_id = session['sessionId']
+    seed_order(user['userId'], '20260614001')
+
+    async def unexpected_model(*args):
+        raise AssertionError('refund collection must not call the model')
+
+    monkeypatch.setattr(agent, 'answer', unexpected_model)
+    with client.websocket_connect('/ws/user?token=' + user['token']) as ws:
+        for client_id, content, expected in [('r1', '我要退款', '订单号'),
+                                              ('r2', '20260614001', '退款原因'),
+                                              ('r3', '质量问题', '待人工审批退款单')]:
+            payload = {'type': 'chat', 'data': {'sessionId': session_id, 'content': content, 'clientMsgId': client_id}}
+            ws.send_json(payload)
+            assert ws.receive_json()['type'] == 'chat_accepted'
+            result = ws.receive_json()
+            assert result['type'] == 'chat_done'
+            assert expected in result['data']['content']
+        ws.send_json(payload)
+        assert ws.receive_json()['type'] == 'chat_accepted'
+
+    catalog = client.get(f'/api/customer/user/sessions/{session_id}/refund-approvals', headers=headers(user)).json()
+    assert catalog['total'] == 1
+    assert catalog['items'][0]['orderId'] == '20260614001'
+    history = client.get(f'/api/customer/user/sessions/{session_id}/messages', headers=headers(user)).json()
+    assert len(history) == 6
+    assert '不代表退款到账' in history[-1]['content']
+
+
+def test_refund_session_access_order_ownership_and_cancel(client):
+    owner = signup(client, 'refund-flow-owner')
+    outsider = signup(client, 'refund-flow-outsider')
+    session_id = client.post('/api/customer/user/sessions', headers=headers(owner)).json()['sessionId']
+    seed_order(outsider['userId'], '20260614002')
+    assert submit_refund(client, session_id, '我要退款').status_code == 401
+    assert submit_refund(client, session_id, '我要退款', outsider).status_code == 404
+    with client.websocket_connect('/ws/user?token=' + owner['token']) as ws:
+        for client_id, content, expected in [('r1', '我要退款', '订单号'),
+                                              ('r2', '20260614002', '订单号'),
+                                              ('r3', '取消申请', '已取消')]:
+            ws.send_json({'type': 'chat', 'data': {'sessionId': session_id, 'content': content, 'clientMsgId': client_id}})
+            assert ws.receive_json()['type'] == 'chat_accepted'
+            assert expected in ws.receive_json()['data']['content']
+    with SessionLocal() as db:
+        assert db.get(SlotFillingProgress, f'{session_id}:refund') is None
+        assert db.query(ApprovalRequest).count() == 0
+
+
+def test_refund_status_question_uses_normal_chat_and_demo_order_is_supported(client):
+    owner = signup(client, 'refund-demo-order')
+    session_id = client.post('/api/customer/user/sessions', headers=headers(owner)).json()['sessionId']
+    with SessionLocal() as db:
+        order_id = db.query(Order).filter_by(user_id=owner['userId']).one().id
+    with client.websocket_connect('/ws/user?token=' + owner['token']) as ws:
+        for client_id, content, expected in [('q1', '我想查询退款进度', '这是测试回复'),
+                                              ('q2', '我要退款 ' + order_id, '退款原因'),
+                                              ('q3', '商品破损', '待人工审批退款单')]:
+            ws.send_json({'type': 'chat', 'data': {'sessionId': session_id, 'content': content, 'clientMsgId': client_id}})
+            assert ws.receive_json()['type'] == 'chat_accepted'
+            assert expected in ws.receive_json()['data']['content']
+    catalog = client.get(f'/api/customer/user/sessions/{session_id}/refund-approvals', headers=headers(owner)).json()
+    assert catalog['items'][0]['orderId'] == order_id
 
 
 def test_support_refund_approval_flow_and_conflicts(client):
     owner = signup(client, 'approval-owner')
     session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
     seed_order(owner['userId'], '20260613001')
-    submit_refund(client, session['sessionId'], '订单 20260613001 退款')
-    approval_id = submit_refund(client, session['sessionId'], '质量问题').json()['approvalId']
+    submit_refund(client, session['sessionId'], '订单 20260613001 退款', owner)
+    approval_id = submit_refund(client, session['sessionId'], '质量问题', owner).json()['approvalId']
     path = '/api/support/refund-approvals'
     support_headers = {'X-Support-Token': os.environ['SUPPORT_TOKEN']}
     assert client.get(path).status_code == 401
@@ -92,13 +158,15 @@ def test_support_refund_approval_flow_and_conflicts(client):
     assert result.json()['operator'] == 'local-support'
     assert result.json()['decisionNote'] == '已核对'
     assert result.json()['decidedAtMs'] > 0
-    assert result.json()['executionStatus'] == 'NOT_APPLICABLE'
+    assert result.json()['executionStatus'] == 'EXECUTE_FAILED'
+    assert result.json()['executionFailureReason'] == '未配置退款执行器'
+    assert result.json()['executionAttempts'] == 1
     assert client.post(f'{path}/{approval_id}/deny', headers=support_headers, json={'note': '重复'}).status_code == 409
     assert client.get(path, headers=support_headers).json() == []
     assert client.get(path, headers=support_headers, params={'status': 'approved'}).json()[0]['id'] == approval_id
     catalog = client.get(f"/api/customer/user/sessions/{session['sessionId']}/refund-approvals", headers=headers(owner)).json()
     assert catalog['items'][0]['approvalStatus'] == 'APPROVED'
-    assert catalog['items'][0]['executionStatus'] == 'NOT_APPLICABLE'
+    assert catalog['items'][0]['executionStatus'] == 'EXECUTE_FAILED'
 
 
 def test_support_refund_rejects_foreign_order_and_records_denial(client):
@@ -106,8 +174,11 @@ def test_support_refund_rejects_foreign_order_and_records_denial(client):
     outsider = signup(client, 'approval-order-owner')
     session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
     seed_order(outsider['userId'], '20260613002')
-    submit_refund(client, session['sessionId'], '订单 20260613002 退款')
-    approval_id = submit_refund(client, session['sessionId'], '原因').json()['approvalId']
+    approval_id = 'AP-foreign'
+    with SessionLocal() as db:
+        db.add(ApprovalRequest(id=approval_id, type='REFUND', session_id=session['sessionId'],
+                               order_id='20260613002', reason='原因', created_at_ms=1, status='PENDING'))
+        db.commit()
     path = f'/api/support/refund-approvals/{approval_id}'
     auth = {'X-Support-Token': os.environ['SUPPORT_TOKEN']}
     assert client.post(path + '/approve', headers=auth, json={}).status_code == 409
@@ -194,18 +265,18 @@ def test_refund_form_multiturn_collects_and_creates_pending_approval(client, mon
     seed_order(owner['userId'], '20260613001')
     session_id = client.post('/api/customer/user/sessions', headers=headers(owner)).json()['sessionId']
 
-    first = submit_refund(client, session_id, '我要退款')
+    first = submit_refund(client, session_id, '我要退款', owner)
     assert first.status_code == 200
     assert first.json() == {'sessionId': session_id, 'complete': False,
                             'nextPrompt': '请提供需要退款的订单号。', 'collected': {}}
 
     # 追问订单号期间仍未给出订单号：不推进，继续追问订单号。
-    retry = submit_refund(client, session_id, '我找不到订单号')
+    retry = submit_refund(client, session_id, '我找不到订单号', owner)
     assert retry.status_code == 200
     assert retry.json() == {'sessionId': session_id, 'complete': False,
                             'nextPrompt': '请提供需要退款的订单号。', 'collected': {}}
 
-    second = submit_refund(client, session_id, '订单号是 20260613001，谢谢')
+    second = submit_refund(client, session_id, '订单号是 20260613001，谢谢', owner)
     assert second.status_code == 200
     assert second.json() == {
         'sessionId': session_id, 'complete': False,
@@ -213,7 +284,7 @@ def test_refund_form_multiturn_collects_and_creates_pending_approval(client, mon
         'collected': {'orderId': '20260613001'},
     }
 
-    third = submit_refund(client, session_id, '  质量问题  ')
+    third = submit_refund(client, session_id, '  质量问题  ', owner)
     assert third.status_code == 200
     completed = third.json()
     approval_id = completed['approvalId']
@@ -221,7 +292,7 @@ def test_refund_form_multiturn_collects_and_creates_pending_approval(client, mon
         'sessionId': session_id, 'complete': True,
         'collected': {'orderId': '20260613001', 'reason': '质量问题'},
         'approvalId': approval_id,
-        'message': f'信息已收齐，已生成待人工审批退款单 {approval_id}，人工坐席放行后执行打款。',
+        'message': f'信息已收齐，已生成待人工审批退款单 {approval_id}。审批通过不代表退款到账，请以办理进度为准。',
     }
     assert approval_id.startswith('AP-')
 
@@ -247,7 +318,7 @@ def test_refund_form_multiturn_collects_and_creates_pending_approval(client, mon
     }]}
 
     # 完成后进度已清理：再次提交从订单号重新开始收集。
-    restarted = submit_refund(client, session_id, '我还要退款')
+    restarted = submit_refund(client, session_id, '我还要退款', owner)
     assert restarted.json() == {'sessionId': session_id, 'complete': False,
                                'nextPrompt': '请提供需要退款的订单号。', 'collected': {}}
 

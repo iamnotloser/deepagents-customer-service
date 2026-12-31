@@ -34,7 +34,8 @@ def approval_view(item: ApprovalRequest) -> dict:
             'amount': item.amount, 'reason': item.reason, 'status': item.status,
             'operator': item.operator, 'decisionNote': item.decision_note,
             'createdAtMs': item.created_at_ms, 'decidedAtMs': item.decided_at_ms,
-            'executionStatus': item.execution_status}
+            'executionStatus': item.execution_status, 'executionFailureReason': item.execution_failure_reason,
+            'executionAttempts': item.execution_attempts}
 
 
 @router.get('/refund-approvals', dependencies=[Depends(require_support)])
@@ -64,10 +65,12 @@ def decide_refund(approval_id: str, decision: str, data: ApprovalDecision, db: S
                                 .where(Ticket.session_id == item.session_id, Order.id == item.order_id))
         if owner_order is None:
             raise HTTPException(409, '订单不存在或不属于该会话用户，无法放行')
+    execution = ({'execution_status': 'EXECUTE_FAILED', 'execution_attempts': 1,
+                  'execution_failure_reason': '未配置退款执行器'} if decision == 'approve' else {})
     result = db.execute(update(ApprovalRequest).where(ApprovalRequest.id == approval_id,
                         ApprovalRequest.type == 'REFUND', ApprovalRequest.status == 'PENDING')
                         .values(status='APPROVED' if decision == 'approve' else 'DENIED',
-                                operator='local-support', decision_note=note or None, decided_at_ms=now_ms()),
+                                operator='local-support', decision_note=note or None, decided_at_ms=now_ms(), **execution),
                         execution_options={'synchronize_session': False})
     if result.rowcount != 1:
         db.rollback()
