@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { fetchOrderDetail } from '@/api/order'
+import AfterSalesPanel from '@/components/AfterSalesPanel.vue'
 import type { OrderView } from '@/types/api'
 
 const props = defineProps<{ id: string }>()
@@ -162,6 +163,8 @@ function goChat() {
             </div>
           </div>
         </section>
+
+        <AfterSalesPanel :order-id="orderId" />
 
         <div class="detail-actions">
           <button class="secondary-button" type="button" @click="goOrders">返回订单</button>

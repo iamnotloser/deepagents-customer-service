@@ -9,6 +9,7 @@ const { fetchOrderDetailMock, push, route } = vi.hoisted(() => ({
 }))
 
 vi.mock('@/api/order', () => ({ fetchOrderDetail: fetchOrderDetailMock }))
+vi.mock('@/api/afterSales', () => ({ fetchAfterSales: vi.fn(), createAfterSales: vi.fn() }))
 vi.mock('vue-router', () => ({
   useRoute: () => route,
   useRouter: () => ({ back: vi.fn(), push, replace: vi.fn() }),
@@ -28,6 +29,7 @@ const detail: OrderView = {
 const globalOptions = {
   stubs: {
     'van-icon': { template: '<i></i>' },
+    AfterSalesPanel: true,
   },
 }
 

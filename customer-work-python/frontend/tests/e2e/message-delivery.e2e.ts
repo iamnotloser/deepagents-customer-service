@@ -58,6 +58,7 @@ async function installConversation(page: Page, initialMessages: ChatMessage[] = 
       if (reply.gate) await reply.gate
       return route.fulfill({ status: reply.status ?? 200, json: reply.body, headers: { 'Cache-Control': 'no-store' } })
     }
+    if (path.startsWith('/api/customer/user/orders/') && path.endsWith('/after-sales')) return route.fulfill({ json: [] })
     if (orders.has(path)) return route.fulfill({ json: orders.get(path) })
     if (sourceReplies.has(path)) {
       const reply = sourceReplies.get(path)!
