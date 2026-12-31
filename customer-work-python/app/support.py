@@ -191,7 +191,7 @@ async def reply(ticket_id: str, data: Reply, db: Session = Depends(get_db)):
             if saved.sender_type != 'AGENT' or saved.sender_id != 'local-support' or saved.content != content:
                 raise HTTPException(409, '消息标识已用于不同的消息')
             return message_view(saved)
-    if ticket.status != 'PROCESSING' or ticket.assignee != 'local-support':
+    if ticket.status not in ('PROCESSING', 'ON_HOLD') or ticket.assignee != 'local-support':
         raise HTTPException(409, '请先接单再回复')
     message = Message(message_id=new_id('MSG'), session_id=ticket.session_id, ticket_id=ticket.id,
                       sender_type='AGENT', sender_id='local-support', content=content,

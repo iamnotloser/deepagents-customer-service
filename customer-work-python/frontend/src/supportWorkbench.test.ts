@@ -41,7 +41,7 @@ it('坐席工作台显示概览，并可挂起和恢复工单', async () => {
   await vi.waitFor(() => expect((document.getElementById('hold') as HTMLButtonElement).disabled).toBe(false))
   document.getElementById('hold')!.click()
   await vi.waitFor(() => expect(document.getElementById('status')!.textContent).toContain('ON_HOLD'))
-  expect((document.getElementById('send') as HTMLButtonElement).disabled).toBe(true)
+  expect((document.getElementById('send') as HTMLButtonElement).disabled).toBe(false)
   expect((document.getElementById('resume') as HTMLButtonElement).disabled).toBe(false)
   document.getElementById('resume')!.click()
   await vi.waitFor(() => expect(document.getElementById('status')!.textContent).toContain('PROCESSING'))

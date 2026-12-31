@@ -641,7 +641,8 @@ def test_support_hold_resume_transfer_events_and_overview(client):
         assert client.get('/api/support/overview', headers=auth).json()['onHold'] == 1
         assert client.get('/api/support/tickets', headers=auth).json()[0]['status'] == 'ON_HOLD'
         assert client.post(path + '/hold', headers=auth).status_code == 409
-        assert client.post(path + '/reply', headers=auth, json={'content': '回复'}).status_code == 409
+        assert client.post(path + '/reply', headers=auth, json={'content': '回复'}).status_code == 200
+        assert ws.receive_json()['data']['content'] == '回复'
         assert client.post(path + '/resume', headers=auth).json()['status'] == 'PROCESSING'
         assert ws.receive_json()['data']['eventType'] == 'RESUME'
         returned = client.post(path + '/transfer', headers=auth)
