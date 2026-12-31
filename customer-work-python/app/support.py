@@ -10,7 +10,7 @@ from . import connections
 from .config import settings
 from .customer import new_id, now_ms
 from .db import get_db
-from .models import Message, Ticket, TicketEvent
+from .models import ApprovalRequest, Message, Order, Ticket, TicketEvent
 from .presentation import message_view, ticket_view
 
 router = APIRouter(prefix='/api/support')
@@ -23,6 +23,58 @@ def require_support(x_support_token: str = Header(default='')):
 
 class Reply(BaseModel):
     content: str = Field(min_length=1, max_length=10000)
+
+
+class ApprovalDecision(BaseModel):
+    note: str = Field(default='', max_length=2000)
+
+
+def approval_view(item: ApprovalRequest) -> dict:
+    return {'id': item.id, 'sessionId': item.session_id, 'orderId': item.order_id,
+            'amount': item.amount, 'reason': item.reason, 'status': item.status,
+            'operator': item.operator, 'decisionNote': item.decision_note,
+            'createdAtMs': item.created_at_ms, 'decidedAtMs': item.decided_at_ms,
+            'executionStatus': item.execution_status}
+
+
+@router.get('/refund-approvals', dependencies=[Depends(require_support)])
+def list_refund_approvals(status: str = 'PENDING', db: Session = Depends(get_db)):
+    status = status.strip().upper()
+    if status not in {'PENDING', 'APPROVED', 'DENIED'}:
+        raise HTTPException(400, '无效的审批状态')
+    items = db.scalars(select(ApprovalRequest).where(ApprovalRequest.type == 'REFUND',
+                       ApprovalRequest.status == status).order_by(
+                       ApprovalRequest.created_at_ms.desc(), ApprovalRequest.id.desc()).limit(100)).all()
+    return [approval_view(item) for item in items]
+
+
+@router.post('/refund-approvals/{approval_id}/{decision}', dependencies=[Depends(require_support)])
+def decide_refund(approval_id: str, decision: str, data: ApprovalDecision, db: Session = Depends(get_db)):
+    if decision not in {'approve', 'deny'}:
+        raise HTTPException(404, '操作不存在')
+    item = db.get(ApprovalRequest, approval_id)
+    if item is None or item.type != 'REFUND':
+        raise HTTPException(404, '审批单不存在')
+    note = data.note.strip()
+    if decision == 'deny' and not note:
+        raise HTTPException(400, '请填写拒绝原因')
+    if decision == 'approve':
+        # 匿名表单不能证明订单归属：审批前必须核对订单属于该会话用户。
+        owner_order = db.scalar(select(Order.id).join(Ticket, Ticket.user_id == Order.user_id)
+                                .where(Ticket.session_id == item.session_id, Order.id == item.order_id))
+        if owner_order is None:
+            raise HTTPException(409, '订单不存在或不属于该会话用户，无法放行')
+    result = db.execute(update(ApprovalRequest).where(ApprovalRequest.id == approval_id,
+                        ApprovalRequest.type == 'REFUND', ApprovalRequest.status == 'PENDING')
+                        .values(status='APPROVED' if decision == 'approve' else 'DENIED',
+                                operator='local-support', decision_note=note or None, decided_at_ms=now_ms()),
+                        execution_options={'synchronize_session': False})
+    if result.rowcount != 1:
+        db.rollback()
+        raise HTTPException(409, '审批单已处理')
+    db.commit()
+    db.refresh(item)
+    return approval_view(item)
 
 
 @router.get('/tickets', dependencies=[Depends(require_support)])

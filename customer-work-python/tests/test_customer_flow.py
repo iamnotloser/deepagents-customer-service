@@ -73,6 +73,52 @@ def submit_refund(client, session_id, message):
     return client.post('/api/customer/forms/refund', json=body)
 
 
+def test_support_refund_approval_flow_and_conflicts(client):
+    owner = signup(client, 'approval-owner')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    seed_order(owner['userId'], '20260613001')
+    submit_refund(client, session['sessionId'], '订单 20260613001 退款')
+    approval_id = submit_refund(client, session['sessionId'], '质量问题').json()['approvalId']
+    path = '/api/support/refund-approvals'
+    support_headers = {'X-Support-Token': os.environ['SUPPORT_TOKEN']}
+    assert client.get(path).status_code == 401
+    assert client.post(f'{path}/{approval_id}/approve', json={}).status_code == 401
+    assert client.get(path, headers=support_headers, params={'status': 'bad'}).status_code == 400
+    assert client.get(path, headers=support_headers).json()[0]['id'] == approval_id
+    assert client.post(f'{path}/{approval_id}/deny', headers=support_headers, json={'note': '  '}).status_code == 400
+    result = client.post(f'{path}/{approval_id}/approve', headers=support_headers, json={'note': '已核对'})
+    assert result.status_code == 200
+    assert result.json()['status'] == 'APPROVED'
+    assert result.json()['operator'] == 'local-support'
+    assert result.json()['decisionNote'] == '已核对'
+    assert result.json()['decidedAtMs'] > 0
+    assert result.json()['executionStatus'] == 'NOT_APPLICABLE'
+    assert client.post(f'{path}/{approval_id}/deny', headers=support_headers, json={'note': '重复'}).status_code == 409
+    assert client.get(path, headers=support_headers).json() == []
+    assert client.get(path, headers=support_headers, params={'status': 'approved'}).json()[0]['id'] == approval_id
+    catalog = client.get(f"/api/customer/user/sessions/{session['sessionId']}/refund-approvals", headers=headers(owner)).json()
+    assert catalog['items'][0]['approvalStatus'] == 'APPROVED'
+    assert catalog['items'][0]['executionStatus'] == 'NOT_APPLICABLE'
+
+
+def test_support_refund_rejects_foreign_order_and_records_denial(client):
+    owner = signup(client, 'approval-session-owner')
+    outsider = signup(client, 'approval-order-owner')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    seed_order(outsider['userId'], '20260613002')
+    submit_refund(client, session['sessionId'], '订单 20260613002 退款')
+    approval_id = submit_refund(client, session['sessionId'], '原因').json()['approvalId']
+    path = f'/api/support/refund-approvals/{approval_id}'
+    auth = {'X-Support-Token': os.environ['SUPPORT_TOKEN']}
+    assert client.post(path + '/approve', headers=auth, json={}).status_code == 409
+    denied = client.post(path + '/deny', headers=auth, json={'note': '订单不属于该用户'})
+    assert denied.status_code == 200
+    assert denied.json()['status'] == 'DENIED'
+    assert denied.json()['decisionNote'] == '订单不属于该用户'
+    assert client.post(path + '/deny', headers=auth, json={'note': '重复'}).status_code == 409
+    assert client.post('/api/support/refund-approvals/missing/deny', headers=auth, json={'note': 'x'}).status_code == 404
+
+
 def test_user_session_ownership_and_conflict(client):
     first = signup(client, 'first-user')
     second = signup(client, 'second-user')
