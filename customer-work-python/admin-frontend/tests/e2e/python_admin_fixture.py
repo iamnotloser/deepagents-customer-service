@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import sys
+import time
 
 project = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(project))
@@ -14,7 +15,7 @@ import uvicorn
 from app import admin_captcha
 from app.db import Base, SessionLocal, engine
 from app.main import app
-from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, InvoiceRequest, Message, Order, Ticket, User
+from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, CsatSurvey, InvoiceRequest, Message, Order, Ticket, User
 from app.security import passwords
 
 # The deterministic challenge exists only inside this isolated test process.
@@ -41,6 +42,11 @@ with SessionLocal() as db:
                              reason='测试退货', created_at_ms=1700000000003, handled_at_ms=0))
     db.add(InvoiceRequest(order_id='20260615001', invoice_title='联调测试抬头', status='PENDING',
                           created_at_ms=1700000000004, handled_at_ms=0))
+    current_ms = time.time_ns() // 1_000_000
+    db.add(CsatSurvey(session_id='CSAT-rated', scope_id='default', score=5, comment='联调满意度意见',
+                      invited_at_ms=current_ms - 2000, submitted_at_ms=current_ms - 1000))
+    db.add(CsatSurvey(session_id='CSAT-unanswered', scope_id='default', score=None,
+                      invited_at_ms=current_ms - 1000, submitted_at_ms=0))
     db.add(Message(message_id='MSG-test', session_id='S-test', ticket_id='T-test', sender_type='USER',
                    sender_id='U-test', content='我希望申请退款', created_at_ms=1700000000001))
     db.commit()

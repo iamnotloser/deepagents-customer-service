@@ -1347,6 +1347,7 @@ def test_csat_close_reopen_is_idempotent_and_force_close_invites(client):
 
 
 def test_csat_summary_aggregates_scopes_and_window(client, monkeypatch):
+    client.headers.update({'X-Support-Token': os.environ['SUPPORT_TOKEN']})
     now = 2_000_000_000_000
     day = 24 * 60 * 60 * 1000
     monkeypatch.setattr(customer, 'now_ms', lambda: now)
@@ -1448,6 +1449,7 @@ def test_csat_summary_aggregates_scopes_and_window(client, monkeypatch):
 
 
 def test_csat_summary_uses_default_seven_day_window_and_end_overrides_start(client, monkeypatch):
+    client.headers.update({'X-Support-Token': os.environ['SUPPORT_TOKEN']})
     now = 2_000_000_000_000
     day = 24 * 60 * 60 * 1000
     monkeypatch.setattr(customer, 'now_ms', lambda: now)
@@ -2008,3 +2010,42 @@ def test_admin_order_mutation_rolls_back_if_audit_cannot_be_recorded(client, mon
                     json={'newAddress': '不能保存的地址'})
     with SessionLocal() as db:
         assert db.get(Order, order_id).receiver_addr is None
+
+
+def test_admin_csat_dashboard_requires_permission_and_limits_local_scope(client):
+    owner = signup(client, 'csat-dashboard-customer')
+    with SessionLocal() as db:
+        db.add_all([
+            CsatSurvey(session_id='csat-board-rated', scope_id='default', score=5, comment='服务很好',
+                       invited_at_ms=100, submitted_at_ms=120),
+            CsatSurvey(session_id='csat-board-pending', scope_id='default', score=None, comment=None,
+                       invited_at_ms=150, submitted_at_ms=0),
+            CsatSurvey(session_id='csat-board-private', scope_id='other', score=1, comment='跨分区留言',
+                       invited_at_ms=160, submitted_at_ms=170),
+            AdminAccount(id='ADM-csat', username='csat-admin', password_hash='unused', nickname='主管', role='ADMIN', enabled=True, session_epoch=0),
+            AdminAccount(id='AGENT-csat', username='csat-agent', password_hash='unused', nickname='坐席', role='AGENT', enabled=True, session_epoch=0),
+        ])
+        db.commit()
+        admin_token = admin_security.issue_admin_token(db.get(AdminAccount, 'ADM-csat'))
+        agent_token = admin_security.issue_admin_token(db.get(AdminAccount, 'AGENT-csat'))
+    admin_auth = {'Authorization': admin_token}
+    agent_auth = {'Authorization': agent_token}
+    params = {'windowStartMs': 100, 'windowEndMs': 200}
+    assert client.get('/api/customer/csat/summary').status_code == 401
+    assert client.get('/api/customer/csat/summary', headers=headers(owner)).status_code == 401
+    assert client.get('/api/ops/csat/list').status_code == 401
+    assert client.get('/api/ops/csat/list', headers=headers(owner)).status_code == 401
+    assert client.get('/api/ops/csat/list', headers=agent_auth).status_code == 403
+    assert client.get('/api/ops/csat/summary', headers=admin_auth, params={**params, 'scopeId': 'other'}).status_code == 403
+    assert client.get('/api/ops/csat/list', headers=admin_auth, params={**params, 'scopeId': 'other'}).status_code == 403
+    assert client.get('/api/ops/csat/summary', headers=admin_auth, params={'windowStartMs': 200, 'windowEndMs': 100}).status_code == 400
+    summary = client.get('/api/ops/csat/summary', headers=admin_auth, params=params).json()['data']
+    assert summary['invited'] == 2 and summary['answered'] == 1
+    assert summary['responseRate'] == 0.5 and summary['csat'] == 1
+    rows = client.get('/api/ops/csat/list', headers=admin_auth, params=params).json()['data']
+    assert {row['sessionId'] for row in rows} == {'csat-board-rated', 'csat-board-pending'}
+    assert next(row for row in rows if row['answered'])['comment'] == '服务很好'
+    menu = client.get('/api/menu/routes', headers=admin_auth).json()['data']
+    assert any(item['path'] == '/ops/csat' for item in menu[0]['children'])
+    menu = client.get('/api/menu/routes', headers=agent_auth).json()['data']
+    assert all(item['path'] != '/ops/csat' for item in menu[0]['children'])

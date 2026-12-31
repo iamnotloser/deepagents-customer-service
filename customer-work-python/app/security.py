@@ -1,7 +1,8 @@
 from datetime import datetime, timedelta, timezone
+from secrets import compare_digest
 
 import jwt
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, Header, HTTPException, Request
 from pwdlib import PasswordHash
 from sqlalchemy.orm import Session
 
@@ -11,6 +12,10 @@ from .models import User
 
 passwords = PasswordHash.recommended()
 
+
+def require_support(x_support_token: str = Header(default='')):
+    if len(settings.support_token) < 32 or not compare_digest(x_support_token, settings.support_token):
+        raise HTTPException(401, '坐席凭证无效')
 
 def issue_token(user: User) -> tuple[str, int]:
     if len(settings.jwt_secret) < 32:

@@ -22,7 +22,7 @@ from .memory import memory_store
 from .presentation import (
     csat_view, event_view, feedback_view, message_view, order_view, refund_approval_view, ticket_view,
 )
-from .security import current_user, issue_token, passwords, user_from_token
+from .security import current_user, issue_token, passwords, require_support, user_from_token
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix='/api/customer')
@@ -180,7 +180,7 @@ def invite_csat(db: Session, session_id: str, timestamp: int) -> CsatSurvey:
     return survey
 
 
-@router.get('/csat/summary')
+@router.get('/csat/summary', dependencies=[Depends(require_support)])
 def csat_summary(
     scope_id: str | None = Query(default=None, alias='scopeId'),
     window_start_ms: int | None = Query(default=None, alias='windowStartMs'),

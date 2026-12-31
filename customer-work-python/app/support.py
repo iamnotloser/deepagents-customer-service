@@ -1,25 +1,18 @@
 """Local single-operator development workbench, not a replacement for full admin RBAC."""
-from secrets import compare_digest
-
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import connections
-from .config import settings
 from .customer import new_id, now_ms
 from .db import get_db
 from .models import AfterSalesRequest, ApprovalRequest, Message, Order, Ticket, TicketEvent
 from .presentation import event_view, message_view, ticket_view
+from .security import require_support
 
 router = APIRouter(prefix='/api/support')
-
-
-def require_support(x_support_token: str = Header(default='')):
-    if len(settings.support_token) < 32 or not compare_digest(x_support_token, settings.support_token):
-        raise HTTPException(401, '坐席凭证无效')
 
 
 class Reply(BaseModel):

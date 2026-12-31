@@ -114,9 +114,14 @@ def menu_routes(account: AdminAccount = Depends(current_admin)):
     orders = {'id': 133, 'name': '用户订单', 'path': '/ticket/user-order', 'icon': 'List',
               'iconType': 'library', 'permCode': 'user-order', 'sort': 3, 'agentCode': None,
               'capabilities': None, 'dynamic': False, 'children': []}
+    children = [child, after_sales, orders]
+    if 'csat:view' in ROLE_PERMISSIONS.get(account.role, ()):
+        children.append({'id': 134, 'name': '满意度分析', 'path': '/ops/csat', 'icon': 'DataAnalysis',
+                         'iconType': 'library', 'permCode': 'csat', 'sort': 4, 'agentCode': None,
+                         'capabilities': None, 'dynamic': False, 'children': []})
     return result([{'id': 130, 'name': '客服运营', 'path': None, 'icon': 'Service',
                     'iconType': 'library', 'permCode': 'ticket', 'sort': 1, 'agentCode': None,
-                    'capabilities': None, 'dynamic': False, 'children': [child, after_sales, orders]}])
+                    'capabilities': None, 'dynamic': False, 'children': children}])
 
 
 @router.get('/menu/version')
