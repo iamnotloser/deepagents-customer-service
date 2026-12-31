@@ -11,7 +11,32 @@ from sqlalchemy.exc import SQLAlchemyError
 from .customer_after_sales import InvoiceInput, RequestInput, create_invoice, create_request
 from .db import SessionLocal
 from .models import AfterSalesRequest, ApprovalRequest, InvoiceRequest, Message, Order, Ticket, User
+from .presentation import STATUS_LABELS
 from .security import user_from_token
+
+
+def customer_order_tool(user_id: str):
+    @tool
+    def query_my_order(order_id: str) -> str:
+        """按订单号查询本人订单的状态、金额和创建时间，不能查询其他客户的订单。"""
+        order_id = order_id.strip()
+        try:
+            if not order_id or len(order_id) > 40:
+                raise ValueError('invalid order')
+            order_id.encode('utf-8')
+        except (ValueError, UnicodeEncodeError):
+            return json.dumps({'error': '订单不存在或无权查看'}, ensure_ascii=False)
+        try:
+            with SessionLocal() as db:
+                order = db.scalar(select(Order).where(Order.id == order_id, Order.user_id == user_id))
+                if not order:
+                    return json.dumps({'error': '订单不存在或无权查看'}, ensure_ascii=False)
+                return json.dumps({'orderId': order.id, 'productName': order.product_name,
+                                   'amount': order.amount, 'status': STATUS_LABELS.get(order.status, order.status),
+                                   'createdAtMs': order.created_at_ms}, ensure_ascii=False)
+        except SQLAlchemyError:
+            return json.dumps({'error': '订单查询暂时不可用，请稍后重试'}, ensure_ascii=False)
+    return query_my_order
 
 
 def customer_logistics_tool(user_id: str):

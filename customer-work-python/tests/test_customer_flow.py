@@ -1904,6 +1904,29 @@ def test_agent_progress_tool_reads_only_owned_order_and_session(client, monkeypa
     assert '暂时不可用' in failure and 'secret SQL' not in failure
 
 
+def test_agent_queries_exact_owned_order_beyond_list_limit(client, monkeypatch):
+    import json
+    from app import agent_tools
+    owner = signup(client, 'lookup-owner')
+    other = signup(client, 'lookup-other')
+    with SessionLocal() as db:
+        for i in range(25):
+            db.add(Order(id=f'lookup-{i:02}', user_id=owner['userId'], product_name=f'product-{i}',
+                         amount='19.90', status='SHIPPED', created_at_ms=i))
+        db.commit()
+    tool = agent_tools.customer_order_tool(owner['userId'])
+    result = json.loads(tool.invoke({'order_id': 'lookup-24'}))
+    assert result == {'orderId': 'lookup-24', 'productName': 'product-24', 'amount': '19.90',
+                      'status': '已发货', 'createdAtMs': 24}
+    denied = json.loads(agent_tools.customer_order_tool(other['userId']).invoke({'order_id': 'lookup-24'}))
+    assert denied == json.loads(tool.invoke({'order_id': 'missing'}))
+    assert 'error' in json.loads(tool.invoke({'order_id': 'x' * 41}))
+    assert 'error' in json.loads(tool.invoke({'order_id': 'x\ud800'}))
+    monkeypatch.setattr(agent_tools, 'SessionLocal', lambda: (_ for _ in ()).throw(SQLAlchemyError('secret SQL')))
+    failure = tool.invoke({'order_id': 'lookup-24'})
+    assert '暂时不可用' in failure and 'secret SQL' not in failure
+
+
 def test_recorded_logistics_visible_only_to_owner_and_authorized_agent(client, monkeypatch):
     import json
     from app import agent_tools
@@ -1977,6 +2000,7 @@ def test_deep_agent_registers_authenticated_progress_tool(client, monkeypatch):
     assert 'query_order_after_sales' in [item.name for item in captured['tools']]
     assert 'check_price_protection' in [item.name for item in captured['tools']]
     assert 'query_order_logistics' in [item.name for item in captured['tools']]
+    assert 'query_my_order' in [item.name for item in captured['tools']]
     assert captured['history'][0]['content'] == '进度如何'
 
 
