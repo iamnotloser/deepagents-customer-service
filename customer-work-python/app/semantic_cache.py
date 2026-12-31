@@ -1,4 +1,4 @@
-"""Semantic cache for generic customer questions; disabled unless an embedding model is configured."""
+"""Legacy semantic-cache implementation; runtime reuse is disabled pending isolation and intent controls."""
 import json
 import logging
 import math
@@ -14,7 +14,7 @@ from .models import SemanticCacheEntry
 
 logger = logging.getLogger(__name__)
 
-# 只有一个本地分区：问题或答案含 6 位以上连续数字视为个人标识，直接跳过缓存。
+# 历史过滤规则不构成隐私保障，只有恢复隔离与意图校验后才能重新启用。
 SCOPE = 'default'
 INTENT = 'consult'
 PERSONAL = re.compile(r'\d{6,}')
@@ -26,9 +26,9 @@ def now_ms() -> int:
 
 
 def enabled() -> bool:
-    return (settings.semantic_cache_enabled and bool(settings.embedding_model)
-            and bool(settings.model_base_url) and bool(settings.model_api_key))
-
+    # Shared model-generated answers can contain private context or skip actions.
+    # Configuration cannot override this gate until isolation and intent checks exist.
+    return False
 
 def eligible(question: str, answer: str = '') -> bool:
     text = question.strip()

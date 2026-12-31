@@ -23,7 +23,7 @@ class Settings:
     avatar_dir: str = os.getenv(
         'AVATAR_DIR', str(Path(__file__).resolve().parent.parent / 'uploads' / 'avatars')
     )
-    # 语义缓存默认关闭；开启还需要配置嵌入模型，否则客服对话不会读写缓存。
+    # 保留配置兼容；语义缓存因隔离与意图校验未完成而暂停，配置不能启用。
     semantic_cache_enabled: bool = os.getenv('SEMANTIC_CACHE_ENABLED', '').strip().lower() in ('1', 'true', 'yes')
     embedding_model: str = os.getenv('EMBEDDING_MODEL', '')
     semantic_cache_threshold: float = float(os.getenv('SEMANTIC_CACHE_THRESHOLD', '0.92'))

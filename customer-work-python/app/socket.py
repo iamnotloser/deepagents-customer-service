@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from . import agent, connections, semantic_cache
+from . import agent, connections
 from .admin_security import agent_from_ws_token
 from .customer import new_id, now_ms, submit_refund_form
 from .db import SessionLocal
@@ -161,10 +161,7 @@ async def user_socket(ws: WebSocket):
                     'citations': [], 'taskPlan': []}})
                 continue
             try:
-                reply = await semantic_cache.lookup(content)
-                if reply is None:
-                    reply = await asyncio.wait_for(agent.answer(user_id, history, session_id, saved.message_id, token), timeout=90)
-                    await semantic_cache.store(content, reply)
+                reply = await asyncio.wait_for(agent.answer(user_id, history, session_id, saved.message_id, token), timeout=90)
                 with SessionLocal() as db:
                     # A user may request a human while a model call is in flight.
                     current_ticket = db.scalar(select(Ticket).where(Ticket.id == ticket_id).with_for_update())

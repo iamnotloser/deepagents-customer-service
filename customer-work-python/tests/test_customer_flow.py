@@ -2342,42 +2342,57 @@ def test_admin_business_outcome_summarizes_sessions_and_missing_cost(client):
     assert all(child['path'] != '/ops/business-outcome' for group in menu for child in group['children'])
 
 
-def test_semantic_cache_is_disabled_by_default_and_skips_personal_questions(client, monkeypatch):
+def test_semantic_cache_fails_closed_even_when_configured(client, monkeypatch):
     from types import SimpleNamespace
     from sqlalchemy import func, select
     from app import semantic_cache
-
-    assert semantic_cache.enabled() is False
-    assert asyncio.run(semantic_cache.lookup('如何申请退货')) is None
-    asyncio.run(semantic_cache.store('如何申请退货', '可以在订单页申请退货'))
-    with SessionLocal() as db:
-        assert db.scalar(select(func.count()).select_from(SemanticCacheEntry)) == 0
-
-    vectors = {'如何申请退货': [1.0, 0.0], '怎么申请退货呢': [0.99, 0.14], '门店地址在哪': [0.0, 1.0]}
-
-    async def fake_embed(text):
-        return vectors[text]
-
     monkeypatch.setattr(semantic_cache, 'settings', SimpleNamespace(
         semantic_cache_enabled=True, embedding_model='test-embedding',
         model_base_url='https://example.invalid/v1', model_api_key='test-key',
         semantic_cache_threshold=0.9, semantic_cache_ttl_days=7))
-    monkeypatch.setattr(semantic_cache, 'embed', fake_embed)
-    assert semantic_cache.enabled() is True
-    assert semantic_cache.eligible('门店地址在哪') is True
-    assert semantic_cache.eligible('订单 123456789 退款') is False
-    assert semantic_cache.eligible('怎么申请退货呢', '退款单号 123456789') is False
-
-    asyncio.run(semantic_cache.store('如何申请退货', '可以在订单页申请退货'))
-    assert asyncio.run(semantic_cache.lookup('怎么申请退货呢')) == '可以在订单页申请退货'
-    assert asyncio.run(semantic_cache.lookup('门店地址在哪')) is None
-    assert asyncio.run(semantic_cache.lookup('订单 123456789 退款')) is None
-    asyncio.run(semantic_cache.store('订单 123456789 退款', '已提交'))
+    async def forbidden_embed(*_args):
+        raise AssertionError('disabled cache must not call an embedding provider')
+    monkeypatch.setattr(semantic_cache, 'embed', forbidden_embed)
     with SessionLocal() as db:
-        entries = db.scalars(select(SemanticCacheEntry)).all()
-        assert [(entry.question, entry.hit_count) for entry in entries] == [('如何申请退货', 1)]
-        assert entries[0].last_hit_at_ms > 0
+        db.add(SemanticCacheEntry(scope_id='default', intent='consult', question='如何申请退货',
+                                  answer='客户李先生的私人处理结果', embedding='[1.0, 0.0]',
+                                  model_name='old-model', hit_count=0, created_at_ms=1,
+                                  last_hit_at_ms=0, expires_at_ms=9_000_000_000_000))
+        db.commit()
+    assert semantic_cache.enabled() is False
+    assert asyncio.run(semantic_cache.lookup('如何申请退货')) is None
+    asyncio.run(semantic_cache.store('如何申请退货', '客户王女士的私人处理结果'))
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count()).select_from(SemanticCacheEntry)) == 1
+        assert db.query(SemanticCacheEntry).one().hit_count == 0
 
+
+def test_semantic_cache_does_not_cross_customers_or_bypass_agent_actions(client, monkeypatch):
+    first = signup(client, 'cache-isolation-first')
+    second = signup(client, 'cache-isolation-second')
+    sessions = [client.post('/api/customer/user/sessions', headers=headers(user)).json() for user in (first, second)]
+    calls = []
+    async def answer(user_id, history, *_context):
+        calls.append((user_id, history[-1]['content']))
+        return '这是客户甲的私有答复' if user_id == first['userId'] else '这是客户乙的私有答复'
+    monkeypatch.setattr(agent, 'answer', answer)
+    from app import semantic_cache
+    monkeypatch.setattr(semantic_cache, 'enabled', lambda: True)
+    async def forbidden_cache(*_args):
+        raise AssertionError('chat must not read or write shared cache')
+    monkeypatch.setattr(semantic_cache, 'lookup', forbidden_cache)
+    monkeypatch.setattr(semantic_cache, 'store', forbidden_cache)
+    replies = []
+    for user, session in zip((first, second), sessions):
+        with client.websocket_connect('/ws/user?token=' + user['token']) as ws:
+            ws.send_json({'type': 'chat', 'data': {'sessionId': session['sessionId'],
+                         'content': '请申请发票', 'clientMsgId': 'cache-test'}})
+            assert ws.receive_json()['type'] == 'chat_accepted'
+            result = ws.receive_json()
+            assert result['type'] == 'chat_done'
+            replies.append(result['data']['content'])
+    assert replies == ['这是客户甲的私有答复', '这是客户乙的私有答复']
+    assert len(calls) == 2
 
 def test_admin_semantic_cache_board_scopes_and_eviction(client):
     with SessionLocal() as db:

@@ -54,7 +54,7 @@ async function handleEvict(row: SemanticCacheEntry) {
   let removed = false
   await mutations.run(0, async current => {
     await ElMessageBox.confirm(
-      `将删除这条缓存，下次问到同类问题会重新调模型。\n\n问题：${row.question}`,
+      `将删除这条历史缓存记录。\n\n问题：${row.question}`,
       '删除缓存条目',
       { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' },
     )
@@ -72,7 +72,7 @@ async function handleClear() {
   let removed = 0
   await mutations.run(0, async current => {
     await ElMessageBox.confirm(
-      '知识库或提示词改过之后，旧答案不再可信，应整体作废。清空后命中率会归零一段时间，属正常。',
+      '将删除该分区中的全部历史缓存记录。',
       `清空分区 ${selectedScope} 的全部缓存`,
       { confirmButtonText: '清空', cancelButtonText: '取消', type: 'warning' },
     )
@@ -92,12 +92,11 @@ onMounted(reload)
   <div class="semantic-cache-board">
     <CrudLoadState :error="loadError" :has-stale-data="loaded" :loading="loading || scopesLoading" @retry="reload" />
     <el-alert
-      type="info"
+      type="warning"
       show-icon
       :closable="false"
-      title="语义缓存只对与个人上下文无关的通用问答生效"
-      description="意图白名单（默认仅 consult）+ 个人标识过滤（问题或答案含 6 位以上连续数字即跳过）。
-        两个用户都问「我的订单到哪了」时语义高度相似但答案完全不同，无差别缓存会造成数据泄露。"
+      title="语义缓存已暂停"
+      description="客户隔离和意图校验尚未完成，当前客服对话不会读取或写入缓存。下方只显示历史记录，可按需删除。"
     />
 
     <div v-if="!loadError || loaded" class="stats" v-loading="loading">
@@ -107,7 +106,7 @@ onMounted(reload)
       </div>
       <div class="stat">
         <div class="stat-value">{{ totalHits }}</div>
-        <div class="stat-label">当前列表累计命中</div>
+        <div class="stat-label">历史累计命中</div>
       </div>
       <div class="stat">
         <div class="stat-value" :class="{ 'stat-warn': zeroHitCount > 0 }">{{ zeroHitCount }}</div>
