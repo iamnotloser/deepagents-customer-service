@@ -2051,6 +2051,105 @@ def test_admin_csat_dashboard_requires_permission_and_limits_local_scope(client)
     assert all(item['path'] != '/ops/csat' for item in menu[0]['children'])
 
 
+def test_admin_call_stats_exposes_only_recorded_model_invocations(client):
+    owner = signup(client, 'call-stats-customer')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    long_answer = '您的订单已发货，请留意物流。' * 12
+    with SessionLocal() as db:
+        db.add_all([
+            Message(message_id='MSG-call-question', session_id=session['sessionId'], ticket_id=session['ticketId'],
+                    sender_type='USER', sender_id=owner['userId'], content='我的订单到哪里了？', created_at_ms=1000),
+            Message(message_id='MSG-call-answer', session_id=session['sessionId'], ticket_id=session['ticketId'],
+                    sender_type='BOT', content=long_answer, created_at_ms=1200),
+            ModelCallObservation(id='OBS-done', session_id=session['sessionId'], message_id='MSG-call-question',
+                                 model_name='test-model', started_at_ms=1100, finished_at_ms=1700,
+                                 status='SUCCEEDED', input_tokens=30, output_tokens=12, total_tokens=42),
+            ModelCallObservation(id='OBS-running', session_id=session['sessionId'], message_id='MSG-call-question',
+                                 model_name='test-model', started_at_ms=1800, finished_at_ms=None,
+                                 status='STARTED', input_tokens=None, output_tokens=None, total_tokens=None),
+            AdminAccount(id='ADM-call', username='call-admin', password_hash='unused', nickname='主管', role='ADMIN',
+                         enabled=True, session_epoch=0),
+            AdminAccount(id='AGENT-call', username='call-agent', password_hash='unused', nickname='坐席', role='AGENT',
+                         enabled=True, session_epoch=0),
+        ])
+        db.commit()
+        admin_auth = {'Authorization': admin_security.issue_admin_token(db.get(AdminAccount, 'ADM-call'))}
+        agent_auth = {'Authorization': admin_security.issue_admin_token(db.get(AdminAccount, 'AGENT-call'))}
+
+    assert client.get('/api/agent-call-stats/page').status_code == 401
+    assert client.get('/api/agent-call-stats/page', headers=headers(owner)).status_code == 401
+    assert client.get('/api/agent-call-stats/page', headers=agent_auth).status_code == 403
+    page = client.get('/api/agent-call-stats/page', headers=admin_auth,
+                      params={'source': 'APP', 'pageNum': 1, 'pageSize': 10}).json()['data']
+    assert page['total'] == 2
+    newest, finished = page['rows']
+    assert newest['id'] == 'OBS-running' and newest['durationMs'] is None
+    assert finished['id'] == 'OBS-done' and finished['durationMs'] == 600
+    assert finished['username'] == 'call-stats-customer' and finished['agentCode'] == 'customer-service'
+    assert finished['sessionType'] == 'CHAT' and finished['question'] == '我的订单到哪里了？'
+    assert 0 < len(finished['answerPreview']) <= 120 and finished['totalTokens'] == 42
+    assert finished['modelCostStatus'] == 'UNAVAILABLE' and finished['toolMs'] == 0
+    empty = {'headers': admin_auth, 'params': {'source': 'APP'}}
+    assert client.get('/api/agent-call-stats/page', headers=admin_auth,
+                      params={'source': 'ADMIN'}).json()['data']['total'] == 0
+    assert client.get('/api/agent-call-stats/page', headers=admin_auth,
+                      params={'source': 'APP', 'traceId': 'trace-1'}).json()['data']['total'] == 0
+    assert client.get('/api/agent-call-stats/page', headers=admin_auth,
+                      params={'source': 'APP', 'sessionId': 'missing'}).json()['data']['total'] == 0
+    assert client.get('/api/agent-call-stats/page', headers=admin_auth,
+                      params={'source': 'APP', 'startTime': '2026-01-01'}).status_code == 400
+    assert client.get('/api/agent-call-stats/page', headers=admin_auth,
+                      params={'source': 'admin'}).status_code == 400
+    assert client.get('/api/agent-call-stats/page', headers=admin_auth,
+                      params={'source': 'APP', 'pageNum': 0}).status_code == 422
+
+    summary = client.get('/api/agent-call-stats/summary', headers=admin_auth,
+                         params=empty['params']).json()['data']
+    assert summary['totalCalls'] == 2 and summary['avgDurationMs'] == 600
+    assert summary['maxDurationMs'] == 600 and summary['totalTokens'] == 42
+    assert summary['avgTotalTokens'] == 21 and summary['inputTokens'] == 30 and summary['cacheHitRate'] == 0
+
+    trend = client.get('/api/agent-call-stats/trend', headers=admin_auth,
+                       params={'source': 'APP', 'granularity': 'day'}).json()['data']
+    assert len(trend) == 1 and trend[0]['count'] == 2 and trend[0]['avgDurationMs'] == 600
+    assert trend[0]['totalTokens'] == 42 and re.fullmatch(r'\d{4}-\d{2}-\d{2}', trend[0]['bucket'])
+    hourly = client.get('/api/agent-call-stats/trend', headers=admin_auth,
+                        params={'source': 'APP', 'granularity': 'hour'}).json()['data'][0]['bucket']
+    assert re.fullmatch(r'\d{4}-\d{2}-\d{2} \d{2}:00', hourly)
+
+    detail = client.get('/api/agent-call-stats/OBS-done', headers=admin_auth,
+                        params={'source': 'APP'}).json()['data']
+    assert detail['answer'] == long_answer and detail['segments'][0]['success'] is True
+    assert detail['segments'][0]['costStatus'] == 'UNPRICED' and detail['segments'][0]['durationMs'] == 600
+    assert detail['versionBinding']['modelVersion'] == ''
+    assert client.get('/api/agent-call-stats/OBS-missing', headers=admin_auth,
+                      params={'source': 'APP'}).status_code == 404
+    assert client.get('/api/agent-call-stats/OBS-done', headers=admin_auth,
+                      params={'source': 'ADMIN'}).status_code == 404
+    running = client.get('/api/agent-call-stats/OBS-running', headers=admin_auth,
+                         params={'source': 'APP'}).json()['data']
+    assert running['segments'][0]['success'] is False and running['segments'][0]['errorMsg'] == '调用尚未结束'
+
+    manifest = client.get('/api/agent-call-stats/OBS-done/replay-manifest', headers=admin_auth,
+                          params={'source': 'APP'}).json()['data']
+    assert manifest['executable'] is False and manifest['supportedModes'] == []
+    assert manifest['captureWarnings'] and manifest['recordedAnswer'] == long_answer
+    assert manifest['replaySnapshot'] == {'schemaVersion': 1, 'modelCalls': [], 'ragRetrievals': [], 'toolCalls': []}
+
+    assert client.delete('/api/agent-call-stats/OBS-done', headers=admin_auth,
+                         params={'source': 'APP'}).status_code == 403
+    assert client.delete('/api/agent-call-stats/OBS-done', headers=admin_auth,
+                         params={'source': 'ADMIN'}).json()['data'] is False
+    assert client.delete('/api/agent-call-stats/OBS-done', headers=agent_auth).status_code == 403
+    with SessionLocal() as db:
+        assert db.get(ModelCallObservation, 'OBS-done') is not None
+
+    menu = client.get('/api/menu/routes', headers=admin_auth).json()['data']
+    assert any(child['path'] == '/system/agent-call-stats' for group in menu for child in group['children'])
+    menu = client.get('/api/menu/routes', headers=agent_auth).json()['data']
+    assert all(child['path'] != '/system/agent-call-stats' for group in menu for child in group['children'])
+
+
 def test_agent_application_tools_bind_user_message_order_and_are_idempotent(client):
     import json
     from sqlalchemy import func, select

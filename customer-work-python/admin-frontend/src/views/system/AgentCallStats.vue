@@ -75,7 +75,8 @@ interface FilterState {
 }
 
 const filters = reactive<FilterState>({
-  source: 'ADMIN',
+  // Python 版目前只有客服端一条 Agent 链路，默认就落在有事实数据的来源上；后台来源仍可切换查看。
+  source: 'APP',
   username: '',
   agentCode: '',
   sessionType: '',
@@ -224,7 +225,7 @@ function handleSearch() {
 }
 
 function handleReset() {
-  filters.source = 'ADMIN'
+  filters.source = 'APP'
   filters.username = ''
   filters.agentCode = ''
   filters.sessionType = ''

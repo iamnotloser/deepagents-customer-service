@@ -103,25 +103,34 @@ def permissions(account: AdminAccount = Depends(current_admin)):
 
 @router.get('/menu/routes')
 def menu_routes(account: AdminAccount = Depends(current_admin)):
-    if 'user-ticket:view' not in ROLE_PERMISSIONS.get(account.role, ()):
-        return result([])
-    child = {'id': 131, 'name': '用户工单', 'path': '/ticket/user-ticket', 'icon': 'Tickets',
-             'iconType': 'library', 'permCode': 'user-ticket', 'sort': 1, 'agentCode': None,
-             'capabilities': None, 'dynamic': False, 'children': []}
-    after_sales = {'id': 132, 'name': '售后处理', 'path': '/ticket/after-sales', 'icon': 'RefreshLeft',
-                   'iconType': 'library', 'permCode': 'after-sales', 'sort': 2, 'agentCode': None,
-                   'capabilities': None, 'dynamic': False, 'children': []}
-    orders = {'id': 133, 'name': '用户订单', 'path': '/ticket/user-order', 'icon': 'List',
-              'iconType': 'library', 'permCode': 'user-order', 'sort': 3, 'agentCode': None,
-              'capabilities': None, 'dynamic': False, 'children': []}
-    children = [child, after_sales, orders]
-    if 'csat:view' in ROLE_PERMISSIONS.get(account.role, ()):
-        children.append({'id': 134, 'name': '满意度分析', 'path': '/ops/csat', 'icon': 'DataAnalysis',
-                         'iconType': 'library', 'permCode': 'csat', 'sort': 4, 'agentCode': None,
-                         'capabilities': None, 'dynamic': False, 'children': []})
-    return result([{'id': 130, 'name': '客服运营', 'path': None, 'icon': 'Service',
-                    'iconType': 'library', 'permCode': 'ticket', 'sort': 1, 'agentCode': None,
-                    'capabilities': None, 'dynamic': False, 'children': children}])
+    permissions = ROLE_PERMISSIONS.get(account.role, ())
+    groups = []
+    if 'user-ticket:view' in permissions:
+        child = {'id': 131, 'name': '用户工单', 'path': '/ticket/user-ticket', 'icon': 'Tickets',
+                 'iconType': 'library', 'permCode': 'user-ticket', 'sort': 1, 'agentCode': None,
+                 'capabilities': None, 'dynamic': False, 'children': []}
+        after_sales = {'id': 132, 'name': '售后处理', 'path': '/ticket/after-sales', 'icon': 'RefreshLeft',
+                       'iconType': 'library', 'permCode': 'after-sales', 'sort': 2, 'agentCode': None,
+                       'capabilities': None, 'dynamic': False, 'children': []}
+        orders = {'id': 133, 'name': '用户订单', 'path': '/ticket/user-order', 'icon': 'List',
+                  'iconType': 'library', 'permCode': 'user-order', 'sort': 3, 'agentCode': None,
+                  'capabilities': None, 'dynamic': False, 'children': []}
+        children = [child, after_sales, orders]
+        if 'csat:view' in permissions:
+            children.append({'id': 134, 'name': '满意度分析', 'path': '/ops/csat', 'icon': 'DataAnalysis',
+                             'iconType': 'library', 'permCode': 'csat', 'sort': 4, 'agentCode': None,
+                             'capabilities': None, 'dynamic': False, 'children': []})
+        groups.append({'id': 130, 'name': '客服运营', 'path': None, 'icon': 'Service',
+                       'iconType': 'library', 'permCode': 'ticket', 'sort': 1, 'agentCode': None,
+                       'capabilities': None, 'dynamic': False, 'children': children})
+    if 'agent-call-stats:view' in permissions:
+        groups.append({'id': 140, 'name': '系统', 'path': None, 'icon': 'Setting',
+                       'iconType': 'library', 'permCode': 'system', 'sort': 2, 'agentCode': None,
+                       'capabilities': None, 'dynamic': False, 'children': [
+                           {'id': 141, 'name': '调用统计', 'path': '/system/agent-call-stats', 'icon': 'DataAnalysis',
+                            'iconType': 'library', 'permCode': 'agent-call-stats', 'sort': 1, 'agentCode': None,
+                            'capabilities': None, 'dynamic': False, 'children': []}]})
+    return result(groups)
 
 
 @router.get('/menu/version')

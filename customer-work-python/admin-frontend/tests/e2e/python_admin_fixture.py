@@ -15,7 +15,7 @@ import uvicorn
 from app import admin_captcha
 from app.db import Base, SessionLocal, engine
 from app.main import app
-from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, CsatSurvey, InvoiceRequest, Message, Order, Ticket, User
+from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, CsatSurvey, InvoiceRequest, Message, ModelCallObservation, Order, Ticket, User
 from app.security import passwords
 
 # The deterministic challenge exists only inside this isolated test process.
@@ -49,6 +49,19 @@ with SessionLocal() as db:
                       invited_at_ms=current_ms - 1000, submitted_at_ms=0))
     db.add(Message(message_id='MSG-test', session_id='S-test', ticket_id='T-test', sender_type='USER',
                    sender_id='U-test', content='我希望申请退款', created_at_ms=1700000000001))
+    # 调用统计页默认只看最近 7 天，联调记录必须落在当前时间窗口内才可见；独立会话避免影响工单辅助的“用户最新诉求”。
+    db.add(Ticket(id='T-call', session_id='S-call', user_id='U-test', title='调用统计联调工单', category='CONSULT',
+                  priority='NORMAL', status='AI_SERVING', created_at_ms=current_ms - 900, updated_at_ms=current_ms - 300))
+    db.add_all([
+        Message(message_id='MSG-call-question', session_id='S-call', ticket_id='T-call', sender_type='USER',
+                sender_id='U-test', content='联调调用统计问题', created_at_ms=current_ms - 800),
+        Message(message_id='MSG-call-answer', session_id='S-call', ticket_id='T-call', sender_type='BOT',
+                content='联调调用统计回答', created_at_ms=current_ms - 300),
+        ModelCallObservation(id='OBS-e2e', session_id='S-call', message_id='MSG-call-question',
+                             model_name='test-model', started_at_ms=current_ms - 750,
+                             finished_at_ms=current_ms - 300, status='SUCCEEDED',
+                             input_tokens=10, output_tokens=5, total_tokens=15),
+    ])
     db.commit()
 
 uvicorn.run(app, host='127.0.0.1', port=port, log_level='warning')
