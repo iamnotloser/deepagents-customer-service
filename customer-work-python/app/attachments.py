@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from .config import settings
 from .models import ChatAttachment
-from .ooxml import OoxmlError, docx_text
+from .ooxml import OoxmlError, docx_text, pptx_text
 
 logger = logging.getLogger(__name__)
 
@@ -99,9 +99,10 @@ def _parse_content(data: bytes, extension: str) -> str:
         parser.feed(data.decode('utf-8', errors='replace'))
         parser.close()
         return parser.text()
-    if extension == 'docx':
+    if extension in ('docx', 'pptx'):
         try:
-            return docx_text(data, MAX_PARSED_CHARS)
+            parser = docx_text if extension == 'docx' else pptx_text
+            return parser(data, MAX_PARSED_CHARS)
         except OoxmlError as error:
             raise AttachmentParseError(str(error)) from None
     if extension in BINARY_EXTENSIONS:

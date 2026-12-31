@@ -772,3 +772,22 @@ for (const width of [390, 1440]) {
     expect(fixture.unexpected).toEqual([])
   })
 }
+
+for (const width of [390, 1440]) {
+  test(`PPTX 模拟解析结果在 ${width}px 客户端作为附件发送`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    const fixture = await installConversation(page)
+    await page.route('**/api/customer/attachment', route => route.fulfill({ json: {
+      id: 'pptx-fixture', fileName: '演示.pptx', content: '可见幻灯片文字', parseStatus: 'SUCCESS', errorMessage: null,
+    } }))
+    await page.getByLabel('消息内容').fill('请查看演示')
+    await page.locator('input[type="file"]').setInputFiles({ name: '演示.pptx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', buffer: Buffer.from('fixture') })
+    await expect(page.locator('.attachment-chips')).toContainText('演示.pptx')
+    await page.getByRole('button', { name: '发送', exact: true }).click()
+    await expect.poll(() => fixture.commands.length).toBe(1)
+    expect(fixture.commands[0]!.content).toContain('演示.pptx')
+    expect(fixture.commands[0]!.content).toContain('可见幻灯片文字')
+    expect(fixture.unexpected).toEqual([])
+  })
+}

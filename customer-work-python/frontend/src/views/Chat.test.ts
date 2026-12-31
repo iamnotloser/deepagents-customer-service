@@ -467,6 +467,17 @@ describe('Chat', () => {
     wrapper.unmount()
   })
 
+  it('PPTX 可见幻灯片文字解析成功后随消息发送', async () => {
+    uploadAttachmentMock.mockResolvedValueOnce({ id: 'pptx-1', parseStatus: 'SUCCESS', content: '幻灯片正文' })
+    const wrapper = await mountReadyChat()
+    await wrapper.findComponent(UploaderStub).props('afterRead')!({ file: new File(['pptx'], '演示.pptx') })
+    await flushPromises()
+    await wrapper.get('.send-button').trigger('click')
+    const command = sendMock.mock.calls[0][0].data
+    expect(command.content).toContain('演示.pptx')
+    expect(command.content).toContain('幻灯片正文')
+    wrapper.unmount()
+  })
   it('DOCX 正文解析成功后随消息发送', async () => {
     uploadAttachmentMock.mockResolvedValueOnce({ id: 'docx-1', parseStatus: 'SUCCESS', content: '报告正文' })
     const wrapper = await mountReadyChat()

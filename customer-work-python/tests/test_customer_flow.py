@@ -2699,3 +2699,72 @@ def test_docx_attachment_rejects_unsafe_or_unbounded_parts(client, monkeypatch):
     monkeypatch.setattr(ooxml, 'MAX_DOCUMENT_XML', 100)
     oversized = upload(make_docx_fixture(prefix + b'<w:p><w:r><w:t>' + b'A' * 101 + b'</w:t></w:r></w:p>' + suffix))
     assert oversized.json()['parseStatus'] == 'FAILED' and '超过大小限制' in oversized.json()['errorMessage']
+
+
+def make_pptx_fixture(slides: dict[str, bytes], presentation: bytes | None = None, relations: bytes | None = None) -> bytes:
+    from io import BytesIO
+    from zipfile import ZIP_DEFLATED, ZipFile
+    presentation = presentation or (b'<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+        b'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst>'
+        b'<p:sldId id="256" r:id="rId2"/><p:sldId id="257" r:id="rId1"/>'
+        b'<p:sldId id="258" r:id="rId3"/></p:sldIdLst></p:presentation>')
+    relations = relations or (b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        b'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>'
+        b'<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide2.xml"/>'
+        b'<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide3.xml"/>'
+        b'</Relationships>')
+    output = BytesIO()
+    with ZipFile(output, 'w', ZIP_DEFLATED) as archive:
+        archive.writestr('ppt/presentation.xml', presentation)
+        archive.writestr('ppt/_rels/presentation.xml.rels', relations)
+        for name, data in slides.items():
+            archive.writestr(name, data)
+    return output.getvalue()
+
+
+def pptx_slide(text: str, *, hidden=False) -> bytes:
+    show = ' show="0"' if hidden else ''
+    return (f'<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+            f'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"{show}>'
+            f'<p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>{text}</a:t></a:r>'
+            f'</a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>').encode('utf-8')
+
+
+def test_pptx_extracts_visible_slides_in_presentation_order(client):
+    owner = signup(client, 'pptx-extract-customer')
+    slides = {'ppt/slides/slide1.xml': pptx_slide('第二页 &amp; 说明'),
+              'ppt/slides/slide2.xml': pptx_slide('第一页'),
+              'ppt/slides/slide3.xml': pptx_slide('隐藏内容', hidden=True),
+              'ppt/slides/slide4.xml': pptx_slide('未引用内容')}
+    response = client.post('/api/customer/attachment', headers=headers(owner),
+                           files={'file': ('slides.pptx', make_pptx_fixture(slides), 'application/octet-stream')})
+    assert response.status_code == 200 and response.json()['parseStatus'] == 'SUCCESS'
+    assert response.json()['content'] == '第一页\n第二页 & 说明'
+    slides['ppt/slides/slide2.xml'] = pptx_slide('A' * attachments.MAX_PARSED_CHARS + ' ' * 10)
+    response = client.post('/api/customer/attachment', headers=headers(owner),
+                           files={'file': ('long.pptx', make_pptx_fixture(slides), 'application/octet-stream')})
+    assert response.json()['content'] == 'A' * attachments.MAX_PARSED_CHARS + attachments.TRUNCATED_SUFFIX
+
+
+def test_pptx_rejects_external_missing_and_unsafe_slide_parts(client):
+    owner = signup(client, 'pptx-unsafe-customer')
+    slides = {'ppt/slides/slide1.xml': pptx_slide('visible'), 'ppt/slides/slide2.xml': pptx_slide('visible'),
+              'ppt/slides/slide3.xml': pptx_slide('visible')}
+    external = (b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                b'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" '
+                b'Target="https://example.invalid/private.xml" TargetMode="External"/></Relationships>')
+    traversal = external.replace(b'https://example.invalid/private.xml', b'../private.xml').replace(b' TargetMode="External"', b'')
+    unsafe_slide = (b'<!DOCTYPE p:sld [<!ENTITY x "PRIVATE-ENTITY">]>' + pptx_slide('&x;'))
+    unsafe_slides = {**slides, 'ppt/slides/slide2.xml': unsafe_slide}
+    too_many = (b'<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+                b'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst>' +
+                b''.join(f'<p:sldId r:id="rId{i}"/>'.encode() for i in range(501)) +
+                b'</p:sldIdLst></p:presentation>')
+    payloads = [b'not a zip', make_pptx_fixture(slides, relations=external),
+                make_pptx_fixture(slides, relations=traversal), make_pptx_fixture(unsafe_slides), make_pptx_fixture(slides, presentation=too_many),
+                make_pptx_fixture({'ppt/slides/slide1.xml': pptx_slide('visible')})]
+    for payload in payloads:
+        response = client.post('/api/customer/attachment', headers=headers(owner),
+                               files={'file': ('unsafe.pptx', payload, 'application/octet-stream')})
+        assert response.status_code == 200 and response.json()['parseStatus'] == 'FAILED'
+        assert 'PRIVATE-ENTITY' not in response.text
