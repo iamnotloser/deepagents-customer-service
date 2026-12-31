@@ -45,6 +45,9 @@ class AttachmentValidationError(ValueError):
     """附件不满足上传前置条件，由接口转换成 400。"""
 
 
+class AttachmentStorageError(RuntimeError):
+    """附件字节或元数据无法确认保存。"""
+
 class AttachmentParseError(ValueError):
     """附件已安全落盘，但当前解析器无法提取文本，记录为 FAILED。"""
 
@@ -147,8 +150,8 @@ def parse_and_store(db: Session, *, data: bytes, file_name: str, session_id: str
     try:
         storage_path = _store_bytes(data, attachment_id, extension)
     except Exception:
-        logger.exception('attachment disk store failed, id=%s, file=%s', attachment_id, file_name)
-        raise
+        logger.error('attachment disk store failed, id=%s', attachment_id)
+        raise AttachmentStorageError('附件暂时无法保存，请稍后重试') from None
 
     status = 'SUCCESS'
     parsed_text: str | None
@@ -159,8 +162,8 @@ def parse_and_store(db: Session, *, data: bytes, file_name: str, session_id: str
     except Exception as error:
         status = 'FAILED'
         parsed_text = None
-        error_message = _safe_message(error)
-        logger.warning('attachment parse failed, id=%s, file=%s, error=%s', attachment_id, file_name, error_message)
+        error_message = _safe_message(error) if isinstance(error, AttachmentParseError) else 'parser failed'
+        logger.warning('attachment parse failed, id=%s, error=%s', attachment_id, error_message)
 
     record = ChatAttachment(
         id=attachment_id,
@@ -181,8 +184,13 @@ def parse_and_store(db: Session, *, data: bytes, file_name: str, session_id: str
         db.add(record)
         db.commit()
     except Exception:
-        db.rollback()
-        logger.exception('attachment metadata persist failed, id=%s', attachment_id)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        # Commit failure may be ambiguous; preserve the file for later reconciliation.
+        logger.error('attachment metadata persist failed, id=%s', attachment_id)
+        raise AttachmentStorageError('附件保存结果暂未确认，请联系客服核对') from None
     return record
 
 

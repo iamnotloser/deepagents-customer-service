@@ -753,7 +753,9 @@ const afterReadAttachment: UploaderAfterRead = async (file) => {
     const target = attachments.value.find((a) => a.localId === attachment.localId)
     if (target) {
       target.status = 'failed'
-      target.errorMessage = error instanceof Error ? error.message : String(error)
+      const message = (error as AxiosError<{ message?: string }> | null)?.response?.data?.message
+      target.errorMessage = typeof message === 'string' && message.trim()
+        ? message : '附件上传结果暂未确认，请联系客服核对'
     }
   }
 }
@@ -1272,6 +1274,8 @@ onUnmounted(() => {
             📎 {{ a.name }}
           </van-tag>
         </div>
+        <p v-for="item in attachments.filter((a) => a.status === 'failed')" :key="item.localId"
+          class="attachment-error" role="alert">{{ item.name }}：{{ item.errorMessage || '附件处理失败' }}</p>
         <p v-if="attachmentBlocked" class="attachment-warning" role="status">
           请等待附件上传完成，或移除失败附件
         </p>
@@ -1413,6 +1417,8 @@ onUnmounted(() => {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+.attachment-error { color: #b42318; font-size: 12px; overflow-wrap: anywhere; }
+
 .attachment-warning {
   margin: 0 0 6px;
   color: var(--cw-danger);

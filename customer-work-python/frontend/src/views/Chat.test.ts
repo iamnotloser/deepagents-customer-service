@@ -443,6 +443,18 @@ describe('Chat', () => {
     wrapper.unmount()
   })
 
+  it('附件提交结果不确定时保留草稿并持续显示服务端提示', async () => {
+    uploadAttachmentMock.mockRejectedValueOnce({ response: { data: { message: '附件保存结果暂未确认，请联系客服核对' } } })
+    const wrapper = await mountReadyChat()
+    const input = wrapper.get('.message-input')
+    await input.setValue('请参考附件')
+    await wrapper.findComponent(UploaderStub).props('afterRead')!({ file: new File(['content'], 'notes.txt') })
+    await flushPromises()
+    expect(wrapper.get('.attachment-error').text()).toContain('附件保存结果暂未确认')
+    expect(wrapper.get('.send-button').attributes('disabled')).toBeDefined()
+    expect((input.element as HTMLInputElement).value).toBe('请参考附件')
+    wrapper.unmount()
+  })
   it('连接在点击发送时失效，保留原草稿且不伪造已发送消息', async () => {
     sendMock.mockReturnValue(false)
     const wrapper = await mountReadyChat()

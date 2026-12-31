@@ -736,3 +736,20 @@ test('办理进度切换会话丢弃迟到记录，认证失效清空后回到�
   await expect(page.locator('.refund-card')).toHaveCount(0)
   expect(fixture.unexpected).toEqual([])
 })
+
+for (const width of [390, 1440]) {
+  test(`附件提交结果不确定时 ${width}px 保留草稿并持续提示`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    const fixture = await installConversation(page)
+    await page.route('**/api/customer/attachment', route => route.fulfill({
+      status: 503, json: { message: '附件保存结果暂未确认，请联系客服核对' },
+    }))
+    await page.getByLabel('消息内容').fill('请查看附件')
+    await page.locator('input[type="file"]').setInputFiles({ name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('test') })
+    await expect(page.locator('.attachment-error')).toContainText('附件保存结果暂未确认')
+    await expect(page.getByLabel('消息内容')).toHaveValue('请查看附件')
+    await expect(page.getByRole('button', { name: '发送', exact: true })).toBeDisabled()
+    expect(fixture.commands).toHaveLength(0)
+    expect(fixture.unexpected).toEqual([])
+  })
+}

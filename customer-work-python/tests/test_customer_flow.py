@@ -2209,3 +2209,49 @@ def test_model_observation_failure_does_not_leak_provider_details(client, monkey
     recorder.on_llm_error(RuntimeError('private error'), run_id=run)
     assert '模型调用统计暂不可用' in caplog.text
     assert 'private' not in caplog.text and 'secret' not in caplog.text
+
+
+def test_attachment_storage_failure_is_not_reported_as_success_and_hides_details(client, monkeypatch, caplog):
+    owner = signup(client, 'attachment-storage-failure')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    def fail_disk(*_args):
+        raise OSError('private filesystem detail')
+    with monkeypatch.context() as patch:
+        patch.setattr(attachments, '_store_bytes', fail_disk)
+        response = client.post('/api/customer/attachment', headers=headers(owner), data={'sessionId': session['sessionId']},
+                               files={'file': ('note.txt', b'data', 'text/plain')})
+    assert response.status_code == 503
+    assert 'private' not in response.text and 'private' not in caplog.text
+    with SessionLocal() as db:
+        assert db.query(ChatAttachment).count() == 0
+
+
+def test_attachment_ambiguous_commit_preserves_bytes_and_reports_unknown(client, monkeypatch, caplog):
+    from sqlalchemy.orm import Session
+    owner = signup(client, 'attachment-uncertain-commit')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    original_commit = Session.commit
+    def commit_then_fail(db):
+        original_commit(db)
+        raise SQLAlchemyError('private connection detail')
+    with monkeypatch.context() as patch:
+        patch.setattr(Session, 'commit', commit_then_fail)
+        response = client.post('/api/customer/attachment', headers=headers(owner), data={'sessionId': session['sessionId']},
+                               files={'file': ('note.txt', b'possibly committed', 'text/plain')})
+    assert response.status_code == 503 and '结果暂未确认' in response.json()['message']
+    assert 'private' not in response.text and 'private' not in caplog.text
+    with SessionLocal() as db:
+        record = db.query(ChatAttachment).one()
+        assert (TEST_ATTACHMENT_DIR / record.storage_path).read_bytes() == b'possibly committed'
+
+
+def test_attachment_parser_internal_error_does_not_leak_private_details(client, monkeypatch, caplog):
+    owner = signup(client, 'attachment-parser-private')
+    def fail_parser(*_args):
+        raise RuntimeError('private parsed content')
+    monkeypatch.setattr(attachments, '_parse_content', fail_parser)
+    response = client.post('/api/customer/attachment', headers=headers(owner),
+                           files={'file': ('note.txt', b'secret', 'text/plain')})
+    assert response.status_code == 200
+    assert response.json()['parseStatus'] == 'FAILED' and response.json()['errorMessage'] == 'parser failed'
+    assert 'private' not in response.text and 'private' not in caplog.text

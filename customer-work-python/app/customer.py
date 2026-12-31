@@ -235,7 +235,10 @@ async def upload_attachment(file: UploadFile = File(...), sessionId: str | None 
     if session_id.strip():
         owned_session(db, user.id, session_id)
     # 多读 1 字节即可识别超限，避免恶意超大文件整体进入内存。
-    data = await file.read(attachments.MAX_FILE_SIZE_BYTES + 1)
+    try:
+        data = await file.read(attachments.MAX_FILE_SIZE_BYTES + 1)
+    except Exception:
+        raise HTTPException(503, '附件暂时无法读取，请稍后重试') from None
     if len(data) > attachments.MAX_FILE_SIZE_BYTES:
         raise HTTPException(
             400,
@@ -249,6 +252,8 @@ async def upload_attachment(file: UploadFile = File(...), sessionId: str | None 
         )
     except attachments.AttachmentValidationError as error:
         raise HTTPException(400, str(error)) from None
+    except attachments.AttachmentStorageError as error:
+        raise HTTPException(503, str(error)) from None
     return attachments.attachment_response(record)
 
 
