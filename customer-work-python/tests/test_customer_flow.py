@@ -1684,7 +1684,7 @@ def test_attachment_upload_parse_failure_and_truncation(client):
     body = failed.json()
     assert body['parseStatus'] == 'FAILED'
     assert body['content'] == ''
-    assert body['errorMessage'] == 'parser unavailable for xlsx'
+    assert body['errorMessage'] == 'xlsx 文件无法读取'
 
     with SessionLocal() as db:
         record = db.get(ChatAttachment, body['id'])
@@ -2760,11 +2760,117 @@ def test_pptx_rejects_external_missing_and_unsafe_slide_parts(client):
                 b'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst>' +
                 b''.join(f'<p:sldId r:id="rId{i}"/>'.encode() for i in range(501)) +
                 b'</p:sldIdLst></p:presentation>')
+    hidden_shape = pptx_slide('PRIVATE-SHAPE').replace(b'<p:sp>', b'<p:sp><p:nvSpPr><p:cNvPr id="1" hidden="1"/></p:nvSpPr>')
+    hidden_shape_slides = {**slides, 'ppt/slides/slide2.xml': hidden_shape}
+    late_hidden = pptx_slide('A' * (attachments.MAX_PARSED_CHARS + 1)).replace(
+        b'</p:sp>', b'<p:nvSpPr><p:cNvPr id="1" hidden="1"/></p:nvSpPr></p:sp>')
+    late_hidden_slides = {**slides, 'ppt/slides/slide2.xml': late_hidden}
     payloads = [b'not a zip', make_pptx_fixture(slides, relations=external),
-                make_pptx_fixture(slides, relations=traversal), make_pptx_fixture(unsafe_slides), make_pptx_fixture(slides, presentation=too_many),
+                make_pptx_fixture(slides, relations=traversal), make_pptx_fixture(unsafe_slides), make_pptx_fixture(hidden_shape_slides), make_pptx_fixture(late_hidden_slides), make_pptx_fixture(slides, presentation=too_many),
                 make_pptx_fixture({'ppt/slides/slide1.xml': pptx_slide('visible')})]
     for payload in payloads:
         response = client.post('/api/customer/attachment', headers=headers(owner),
                                files={'file': ('unsafe.pptx', payload, 'application/octet-stream')})
         assert response.status_code == 200 and response.json()['parseStatus'] == 'FAILED'
         assert 'PRIVATE-ENTITY' not in response.text
+
+
+def make_xlsx_fixture(sheet: bytes, *, workbook: bytes | None = None, relations: bytes | None = None,
+                      shared: bytes | None = None, extra_parts: dict[str, bytes] | None = None) -> bytes:
+    from io import BytesIO
+    from zipfile import ZIP_DEFLATED, ZipFile
+    workbook = workbook or (b'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        b'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'
+        b'<sheet name="Visible" sheetId="1" r:id="rId1"/><sheet name="Hidden" sheetId="2" state="hidden" r:id="rId2"/>'
+        b'</sheets></workbook>')
+    relations = relations or (b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        b'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+        b'<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>'
+        b'<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>'
+        b'</Relationships>')
+    shared = shared or (b'<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                        b'<si><t>Shared text</t></si><si><t>PRIVATE-HIDDEN</t></si></sst>')
+    output = BytesIO()
+    with ZipFile(output, 'w', ZIP_DEFLATED) as archive:
+        archive.writestr('xl/workbook.xml', workbook)
+        archive.writestr('xl/_rels/workbook.xml.rels', relations)
+        archive.writestr('xl/worksheets/sheet1.xml', sheet)
+        archive.writestr('xl/sharedStrings.xml', shared)
+        for name, data in (extra_parts or {}).items():
+            archive.writestr(name, data)
+    return output.getvalue()
+
+
+def test_xlsx_extracts_visible_cells_without_executing_formulas(client):
+    owner = signup(client, 'xlsx-extract-customer')
+    sheet = (b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        b'<cols><col min="2" max="2" hidden="1"/><col min="8" max="8" width="0"/></cols><sheetData><row r="1">'
+        b'<c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c>'
+        b'<c r="C1" t="inlineStr"><is><t>Inline text</t></is></c>'
+        b'<c r="D1"><v>45678</v></c><c r="E1"><f>UNSAFE_FORMULA()</f><v>42</v></c>'
+        b'<c r="F1"><f>UNSAFE_FORMULA()</f></c><c r="G1" t="b"><v>1</v></c>'
+        b'<c r="H1" t="inlineStr"><is><t>PRIVATE-ZERO-COL</t></is></c></row>'
+        b'<row r="2" hidden="1"><c r="A2" t="inlineStr"><is><t>PRIVATE-ROW</t></is></c></row>'
+        b'<row r="3" ht="0.0"><c r="A3" t="inlineStr"><is><t>PRIVATE-ZERO-ROW</t></is></c></row>'
+        b'</sheetData></worksheet>')
+    response = client.post('/api/customer/attachment', headers=headers(owner),
+                           files={'file': ('table.xlsx', make_xlsx_fixture(sheet), 'application/octet-stream')})
+    assert response.status_code == 200 and response.json()['parseStatus'] == 'SUCCESS'
+    text = response.json()['content']
+    assert '未重新计算' in text and '工作表：Visible' in text
+    assert all(item in text for item in ['A1: Shared text', 'C1: Inline text', 'D1: 45678',
+                                         'E1: [公式缓存] 42', 'F1: [公式没有缓存值]', 'G1: TRUE'])
+    assert all(secret not in text for secret in ['PRIVATE-HIDDEN', 'PRIVATE-ROW', 'PRIVATE-ZERO-COL', 'PRIVATE-ZERO-ROW', 'UNSAFE_FORMULA'])
+    assert '工作表：Hidden' not in text
+
+
+def test_xlsx_rejects_unsafe_relationships_xml_and_malformed_cells(client, monkeypatch):
+    from app import ooxml
+    owner = signup(client, 'xlsx-unsafe-customer')
+    sheet = (b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+             b'<row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>')
+    external = (b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                b'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+                b'Target="https://example.invalid/private.xml" TargetMode="External"/></Relationships>')
+    bad_index = sheet.replace(b'<v>0</v>', b'<v>999</v>')
+    unsafe = (b'<!DOCTYPE worksheet [<!ENTITY x "PRIVATE-ENTITY">]>' + sheet.replace(b'<v>0</v>', b'<v>&x;</v>'))
+    late_col = sheet.replace(b'</sheetData>', b'</sheetData><cols><col min="1" max="1" hidden="1"/></cols>')
+    long_late_col = (b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+                     b'<row r="1"><c r="A1" t="inlineStr"><is><t>' + b'A' * (attachments.MAX_PARSED_CHARS + 1) +
+                     b'</t></is></c></row></sheetData><cols><col min="1" max="1" hidden="1"/></cols></worksheet>')
+    zero_height = sheet.replace(b'<sheetData>', b'<sheetFormatPr zeroHeight="1"/><sheetData>')
+    for payload in [b'not zip', make_xlsx_fixture(sheet, relations=external), make_xlsx_fixture(bad_index), make_xlsx_fixture(zero_height), make_xlsx_fixture(long_late_col),
+                    make_xlsx_fixture(unsafe), make_xlsx_fixture(late_col)]:
+        response = client.post('/api/customer/attachment', headers=headers(owner),
+                               files={'file': ('unsafe.xlsx', payload, 'application/octet-stream')})
+        assert response.status_code == 200 and response.json()['parseStatus'] == 'FAILED'
+        assert 'PRIVATE-ENTITY' not in response.text
+    monkeypatch.setattr(ooxml, 'MAX_SHARED_STRINGS', 1)
+    limited = client.post('/api/customer/attachment', headers=headers(owner),
+                          files={'file': ('limit.xlsx', make_xlsx_fixture(sheet), 'application/octet-stream')})
+    assert limited.json()['parseStatus'] == 'FAILED' and '共享文本数量过多' in limited.json()['errorMessage']
+
+
+def test_xlsx_long_visible_value_reports_truncation(client):
+    owner = signup(client, 'xlsx-truncation-customer')
+    sheet = (b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+             b'<row r="1"><c r="A1" t="inlineStr"><is><t>' + b'A' * (attachments.MAX_PARSED_CHARS + 10) +
+             b'</t></is></c></row></sheetData></worksheet>')
+    response = client.post('/api/customer/attachment', headers=headers(owner),
+                           files={'file': ('long.xlsx', make_xlsx_fixture(sheet), 'application/octet-stream')})
+    assert response.json()['parseStatus'] == 'SUCCESS'
+    assert response.json()['content'].endswith(attachments.TRUNCATED_SUFFIX)
+    assert len(response.json()['content']) == attachments.MAX_PARSED_CHARS + len(attachments.TRUNCATED_SUFFIX)
+
+
+def test_xlsx_real_openpyxl_workbook_keeps_hidden_data_out(client):
+    # Fixture generated with openpyxl 3.1.5; openpyxl is not a runtime dependency.
+    owner = signup(client, 'xlsx-real-workbook')
+    fixture = Path(__file__).parent / 'fixtures' / 'real-workbook.xlsx'
+    response = client.post('/api/customer/attachment', headers=headers(owner),
+                           files={'file': ('real.xlsx', fixture.read_bytes(), 'application/octet-stream')})
+    assert response.status_code == 200 and response.json()['parseStatus'] == 'SUCCESS'
+    text = response.json()['content']
+    assert all(value in text for value in ['工作表：对账表', 'A1: 商品', 'B1: 金额', 'A2: 耳机',
+                                            'B2: 125.5', 'C2: [公式没有缓存值]'])
+    assert 'HIDDEN-COLUMN' not in text and 'HIDDEN-ROW' not in text and 'HIDDEN-SHEET' not in text

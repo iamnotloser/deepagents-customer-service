@@ -467,6 +467,18 @@ describe('Chat', () => {
     wrapper.unmount()
   })
 
+  it('XLSX 可见单元格解析成功后随消息发送', async () => {
+    uploadAttachmentMock.mockResolvedValueOnce({ id: 'xlsx-1', parseStatus: 'SUCCESS', content: '工作表：Visible\nA1: 示例' })
+    const wrapper = await mountReadyChat()
+    await wrapper.findComponent(UploaderStub).props('afterRead')!({ file: new File(['xlsx'], '表格.xlsx') })
+    await flushPromises()
+    await wrapper.get('.send-button').trigger('click')
+    const command = sendMock.mock.calls[0][0].data
+    expect(command.content).toContain('表格.xlsx')
+    expect(command.content).toContain('A1: 示例')
+    expect(wrapper.get('.attachment-note').text()).toContain('公式只读取缓存结果')
+    wrapper.unmount()
+  })
   it('PPTX 可见幻灯片文字解析成功后随消息发送', async () => {
     uploadAttachmentMock.mockResolvedValueOnce({ id: 'pptx-1', parseStatus: 'SUCCESS', content: '幻灯片正文' })
     const wrapper = await mountReadyChat()
@@ -487,6 +499,7 @@ describe('Chat', () => {
     const command = sendMock.mock.calls[0][0].data
     expect(command.content).toContain('报告.docx')
     expect(command.content).toContain('报告正文')
+    expect(wrapper.get('.attachment-note').text()).toContain('可能包含隐藏文字')
     wrapper.unmount()
   })
   it('只有已解析附件也可以发送，回执到达后才移除附件', async () => {

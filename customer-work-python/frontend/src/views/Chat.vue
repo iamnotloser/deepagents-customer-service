@@ -1276,6 +1276,10 @@ onUnmounted(() => {
         </div>
         <p v-for="item in attachments.filter((a) => a.status === 'failed')" :key="item.localId"
           class="attachment-error" role="alert">{{ item.name }}：{{ item.errorMessage || '附件处理失败' }}</p>
+        <p v-if="attachments.some((item) => item.status === 'success' && /\.docx$/i.test(item.name))"
+          class="attachment-note" role="status">DOCX 正文可能包含隐藏文字，请检查文件后再发送。</p>
+        <p v-if="attachments.some((item) => item.status === 'success' && /\.xlsx$/i.test(item.name))"
+          class="attachment-note" role="status">表格公式只读取缓存结果，数值和日期保留原始值。</p>
         <p v-if="attachmentBlocked" class="attachment-warning" role="status">
           请等待附件上传完成，或移除失败附件
         </p>
@@ -1418,6 +1422,7 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 .attachment-error { color: #b42318; font-size: 12px; overflow-wrap: anywhere; }
+.attachment-note { color: #59687c; font-size: 12px; overflow-wrap: anywhere; }
 
 .attachment-warning {
   margin: 0 0 6px;

@@ -765,6 +765,7 @@ for (const width of [390, 1440]) {
     await page.locator('input[type="file"]').setInputFiles({ name: '报告.docx',
       mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: Buffer.from('fixture') })
     await expect(page.locator('.attachment-chips')).toContainText('报告.docx')
+    await expect(page.locator('.attachment-note')).toContainText('可能包含隐藏文字')
     await page.getByRole('button', { name: '发送', exact: true }).click()
     await expect.poll(() => fixture.commands.length).toBe(1)
     expect(fixture.commands[0]!.content).toContain('报告.docx')
@@ -788,6 +789,26 @@ for (const width of [390, 1440]) {
     await expect.poll(() => fixture.commands.length).toBe(1)
     expect(fixture.commands[0]!.content).toContain('演示.pptx')
     expect(fixture.commands[0]!.content).toContain('可见幻灯片文字')
+    expect(fixture.unexpected).toEqual([])
+  })
+}
+
+for (const width of [390, 1440]) {
+  test(`XLSX 模拟解析结果在 ${width}px 客户端作为附件发送`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    const fixture = await installConversation(page)
+    await page.route('**/api/customer/attachment', route => route.fulfill({ json: {
+      id: 'xlsx-fixture', fileName: '表格.xlsx', content: '工作表：Visible\nA1: 示例', parseStatus: 'SUCCESS', errorMessage: null,
+    } }))
+    await page.getByLabel('消息内容').fill('请查看表格')
+    await page.locator('input[type="file"]').setInputFiles({ name: '表格.xlsx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('fixture') })
+    await expect(page.locator('.attachment-chips')).toContainText('表格.xlsx')
+    await expect(page.locator('.attachment-note')).toContainText('公式只读取缓存结果')
+    await page.getByRole('button', { name: '发送', exact: true }).click()
+    await expect.poll(() => fixture.commands.length).toBe(1)
+    expect(fixture.commands[0]!.content).toContain('表格.xlsx')
+    expect(fixture.commands[0]!.content).toContain('A1: 示例')
     expect(fixture.unexpected).toEqual([])
   })
 }

@@ -1,4 +1,5 @@
 """Bounded, text-only extraction for Word OOXML documents; no external resources are loaded."""
+from decimal import Decimal, InvalidOperation
 from io import BytesIO
 from posixpath import join, normpath
 from urllib.parse import unquote, urlsplit
@@ -206,12 +207,27 @@ def pptx_text(data: bytes, max_chars: int) -> str:
 
             for relation in slide_ids:
                 document = _read_part(archive, targets[relation], 'pptx 幻灯片正文不存在')
+                slide_hidden = False
+                hidden_object = False
+                def inspect_slide(name, attrs):
+                    nonlocal slide_hidden, hidden_object
+                    if name == P + 'sld':
+                        slide_hidden = attrs.get('show', '1').lower() in ('0', 'false')
+                    elif name == P + 'cNvPr' and attrs.get('hidden', '0').lower() in ('1', 'true'):
+                        hidden_object = True
+                _parse_ooxml(document, P + 'sld', inspect_slide)
+                if slide_hidden:
+                    continue
+                if hidden_object:
+                    raise OoxmlError('pptx 包含隐藏对象，暂不能安全提取')
                 hidden = False
                 in_text = False
                 def start_slide(name, attrs):
                     nonlocal hidden, in_text
                     if name == P + 'sld':
                         hidden = attrs.get('show', '1').lower() in ('0', 'false')
+                    elif not hidden and name == P + 'cNvPr' and attrs.get('hidden', '0').lower() in ('1', 'true'):
+                        raise OoxmlError('pptx 包含隐藏对象，暂不能安全提取')
                     elif not hidden and name == A + 'p' and parts:
                         append('\n')
                     elif not hidden and name == A + 't':
@@ -236,3 +252,257 @@ def pptx_text(data: bytes, max_chars: int) -> str:
             return result if truncated else result.strip()
     except (BadZipFile, EOFError, OSError, RuntimeError, NotImplementedError):
         raise OoxmlError('pptx 文件无法读取') from None
+
+
+S = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+MAX_SHARED_STRINGS = 50000
+MAX_COLUMNS = 16384
+MAX_ROWS = 1048576
+
+
+def xlsx_text(data: bytes, max_chars: int) -> str:
+    try:
+        with ZipFile(BytesIO(data)) as archive:
+            _validate_archive(archive, 'xlsx')
+            workbook = _read_part(archive, 'xl/workbook.xml', 'xlsx 工作簿索引不存在')
+            relationships = _read_part(archive, 'xl/_rels/workbook.xml.rels', 'xlsx 工作表关系不存在')
+            sheets: list[tuple[str, str]] = []
+            sheet_ids: set[str] = set()
+            targets: dict[str, str] = {}
+            relation_ids: set[str] = set()
+            shared_target: str | None = None
+
+            def workbook_start(name, attrs):
+                if name != S + 'sheet' or attrs.get('state', 'visible').lower() != 'visible':
+                    return
+                relation, title = attrs.get(R + 'id'), ' '.join(attrs.get('name', '').split())
+                if not relation or relation in sheet_ids or not title or len(title) > 80 or len(sheets) >= MAX_PARTS:
+                    raise OoxmlError('xlsx 工作表索引无效')
+                sheet_ids.add(relation)
+                sheets.append((relation, title))
+
+            def relation_start(name, attrs):
+                nonlocal shared_target
+                if name != REL + 'Relationship':
+                    return
+                relation_type = attrs.get('Type', '').rsplit('/', 1)[-1]
+                if relation_type not in ('worksheet', 'sharedStrings'):
+                    return
+                relation, target = attrs.get('Id'), attrs.get('Target', '')
+                parts = urlsplit(target)
+                if not relation or relation in relation_ids or parts.scheme or parts.netloc or parts.query or parts.fragment:
+                    raise OoxmlError('xlsx 工作表关系无效')
+                relation_ids.add(relation)
+                decoded = unquote(parts.path)
+                if attrs.get('TargetMode', '').lower() == 'external' or '\\' in decoded:
+                    raise OoxmlError('xlsx 外部资源不受支持')
+                resolved = normpath(decoded.lstrip('/') if decoded.startswith('/') else join('xl', decoded))
+                if relation_type == 'worksheet':
+                    if relation in targets or len(targets) >= MAX_PARTS or not resolved.startswith('xl/worksheets/') or not resolved.endswith('.xml'):
+                        raise OoxmlError('xlsx 工作表路径无效')
+                    targets[relation] = resolved
+                else:
+                    if shared_target is not None or not resolved.startswith('xl/') or not resolved.endswith('.xml'):
+                        raise OoxmlError('xlsx 共享文本路径无效')
+                    shared_target = resolved
+
+            _parse_ooxml(workbook, S + 'workbook', workbook_start)
+            _parse_ooxml(relationships, REL + 'Relationships', relation_start)
+            if not sheets or any(relation not in targets for relation, _ in sheets):
+                raise OoxmlError('xlsx 可见工作表索引不完整')
+
+            shared: list[str] = []
+            if shared_target:
+                shared_xml = _read_part(archive, shared_target, 'xlsx 共享文本不存在')
+                in_item = False
+                in_text = False
+                current: list[str] = []
+                current_size = 0
+                def shared_start(name, _attrs):
+                    nonlocal in_item, in_text, current, current_size
+                    if name == S + 'si':
+                        if in_item or len(shared) >= MAX_SHARED_STRINGS:
+                            raise OoxmlError('xlsx 共享文本数量过多')
+                        in_item, current, current_size = True, [], 0
+                    elif name == S + 't' and in_item:
+                        in_text = True
+                def shared_end(name):
+                    nonlocal in_item, in_text
+                    if name == S + 't':
+                        in_text = False
+                    elif name == S + 'si':
+                        shared.append(''.join(current))
+                        in_item = False
+                def shared_text(value):
+                    nonlocal current_size
+                    if in_item and in_text and current_size <= max_chars:
+                        piece = value[:max_chars + 1 - current_size]
+                        current.append(piece)
+                        current_size += len(piece)
+                _parse_ooxml(shared_xml, S + 'sst', shared_start, shared_end, shared_text)
+
+            parts: list[str] = []
+            size = 0
+            visible_cells = 0
+            truncated = False
+            def append(value: str):
+                nonlocal size
+                remaining = max_chars + 1 - size
+                if remaining > 0:
+                    piece = value[:remaining]
+                    parts.append(piece)
+                    size += len(piece)
+                if size > max_chars:
+                    raise _TextLimitReached()
+
+            for relation, title in sheets:
+                document = _read_part(archive, targets[relation], 'xlsx 工作表正文不存在')
+                preflight_seen_rows = False
+                def inspect_sheet(name, _attrs):
+                    nonlocal preflight_seen_rows
+                    if name == S + 'row':
+                        preflight_seen_rows = True
+                    elif preflight_seen_rows and name in (S + 'col', S + 'sheetFormatPr'):
+                        raise OoxmlError('xlsx 行列定义顺序无效')
+                _parse_ooxml(document, S + 'worksheet', inspect_sheet)
+                hidden_columns = [False] * (MAX_COLUMNS + 1)
+                hidden_column_ranges = 0
+                seen_rows = False
+                row_number, row_hidden, next_column = 0, False, 1
+                cell: dict | None = None
+                inside_value, inside_inline = False, False
+                sheet_started = False
+
+                def number(value: str, maximum: int) -> int:
+                    if not value.isascii() or not value.isdigit() or len(value) > 7:
+                        raise OoxmlError('xlsx 行列编号无效')
+                    result = int(value)
+                    if result < 1 or result > maximum:
+                        raise OoxmlError('xlsx 行列编号无效')
+                    return result
+
+                def zero_dimension(value: str | None) -> bool:
+                    if value is None:
+                        return False
+                    if len(value) > 32 or not value.isascii():
+                        raise OoxmlError('xlsx 行列尺寸无效')
+                    try:
+                        dimension = Decimal(value)
+                    except InvalidOperation:
+                        raise OoxmlError('xlsx 行列尺寸无效') from None
+                    if not dimension.is_finite() or dimension < 0:
+                        raise OoxmlError('xlsx 行列尺寸无效')
+                    return dimension == 0
+                def cell_ref(value: str) -> tuple[str, int]:
+                    letters = ''.join(char for char in value if char.isascii() and char.isalpha()).upper()
+                    digits = value[len(letters):]
+                    if not 1 <= len(letters) <= 3 or value[:len(letters)].upper() != letters:
+                        raise OoxmlError('xlsx 单元格编号无效')
+                    row = number(digits, MAX_ROWS)
+                    column = 0
+                    for char in letters:
+                        column = column * 26 + ord(char) - ord('A') + 1
+                    if column > MAX_COLUMNS:
+                        raise OoxmlError('xlsx 单元格编号无效')
+                    return f'{letters}{row}', column
+
+                def inferred_ref(column: int, row: int) -> str:
+                    letters = ''
+                    while column:
+                        column, rem = divmod(column - 1, 26)
+                        letters = chr(65 + rem) + letters
+                    return f'{letters}{row}'
+
+                def start_sheet(name, attrs):
+                    nonlocal row_number, row_hidden, next_column, cell, inside_value, inside_inline, seen_rows, hidden_column_ranges
+                    if name == S + 'sheetFormatPr':
+                        if seen_rows or attrs.get('zeroHeight', '0').lower() in ('1', 'true') or zero_dimension(attrs.get('defaultRowHeight')) or zero_dimension(attrs.get('defaultColWidth')):
+                            raise OoxmlError('xlsx 默认隐藏行列暂不支持')
+                    elif name == S + 'col':
+                        if seen_rows:
+                            raise OoxmlError('xlsx 列定义顺序无效')
+                        if attrs.get('hidden', '0').lower() in ('1', 'true') or zero_dimension(attrs.get('width')):
+                            low, high = number(attrs.get('min', ''), MAX_COLUMNS), number(attrs.get('max', ''), MAX_COLUMNS)
+                            if low > high or hidden_column_ranges >= MAX_PARTS:
+                                raise OoxmlError('xlsx 隐藏列范围无效')
+                            hidden_columns[low:high + 1] = [True] * (high - low + 1)
+                            hidden_column_ranges += 1
+                    elif name == S + 'row':
+                        seen_rows = True
+                        row_number = number(attrs['r'], MAX_ROWS) if attrs.get('r') else row_number + 1
+                        if row_number > MAX_ROWS:
+                            raise OoxmlError('xlsx 行列编号无效')
+                        row_hidden = attrs.get('hidden', '0').lower() in ('1', 'true') or zero_dimension(attrs.get('ht'))
+                        next_column = 1
+                    elif name == S + 'c':
+                        if cell is not None or row_number < 1:
+                            raise OoxmlError('xlsx 单元格结构无效')
+                        if attrs.get('r'):
+                            ref, column = cell_ref(attrs['r'])
+                        else:
+                            column, ref = next_column, inferred_ref(next_column, row_number)
+                        if column > MAX_COLUMNS:
+                            raise OoxmlError('xlsx 行列编号无效')
+                        next_column = column + 1
+                        cell = {'ref': ref, 'type': attrs.get('t', 'n'), 'formula': False, 'value': [],
+                                'size': 0, 'hidden': row_hidden or hidden_columns[column]}
+                    elif cell is not None and name == S + 'f':
+                        cell['formula'] = True
+                    elif cell is not None and name == S + 'v':
+                        inside_value = True
+                    elif cell is not None and cell['type'] == 'inlineStr' and name == S + 't':
+                        inside_inline = True
+
+                def end_sheet(name):
+                    nonlocal cell, inside_value, inside_inline, visible_cells, sheet_started
+                    if name == S + 'v':
+                        inside_value = False
+                    elif name == S + 't':
+                        inside_inline = False
+                    elif name == S + 'c' and cell is not None:
+                        if not cell['hidden']:
+                            raw = ''.join(cell['value'])
+                            kind = cell['type']
+                            if kind == 's' and raw:
+                                if not raw.isascii() or not raw.isdigit() or len(raw) > 8 or int(raw) >= len(shared):
+                                    raise OoxmlError('xlsx 共享文本索引无效')
+                                raw = shared[int(raw)]
+                            elif kind == 'b' and raw:
+                                if raw not in ('0', '1'):
+                                    raise OoxmlError('xlsx 布尔值无效')
+                                raw = 'TRUE' if raw == '1' else 'FALSE'
+                            elif kind not in ('n', 's', 'str', 'inlineStr', 'b', 'e', 'd'):
+                                raise OoxmlError('xlsx 单元格类型不受支持')
+                            if cell['formula']:
+                                raw = f'[公式缓存] {raw}' if raw else '[公式没有缓存值]'
+                            elif kind == 'e' and raw:
+                                raw = f'[单元格错误] {raw}'
+                            if raw:
+                                if not parts:
+                                    append('数值和日期按文件原始值读取；公式结果为保存时的缓存，未重新计算。')
+                                if not sheet_started:
+                                    append(f'\n工作表：{title}')
+                                    sheet_started = True
+                                append(f"\n{cell['ref']}: {raw}")
+                                visible_cells += 1
+                        cell = None
+
+                def sheet_text(value):
+                    if cell is not None and not cell['hidden'] and (inside_value or inside_inline):
+                        remaining = max_chars + 1 - cell['size']
+                        if remaining > 0:
+                            piece = value[:remaining]
+                            cell['value'].append(piece)
+                            cell['size'] += len(piece)
+
+                try:
+                    _parse_ooxml(document, S + 'worksheet', start_sheet, end_sheet, sheet_text)
+                except _TextLimitReached:
+                    truncated = True
+                    break
+            result = ''.join(parts)
+            if not visible_cells and not truncated:
+                raise OoxmlError('xlsx 未提取到可见单元格文本')
+            return result if truncated else result.strip()
+    except (BadZipFile, EOFError, OSError, RuntimeError, NotImplementedError):
+        raise OoxmlError('xlsx 文件无法读取') from None
