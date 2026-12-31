@@ -17,6 +17,8 @@ os.environ['AVATAR_DIR'] = TEST_AVATAR_DIR.as_posix()
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.websockets import WebSocketDisconnect
 
 from app import admin, admin_security, agent, attachments, avatars, customer
 from app.admin_captcha import CaptchaStore
@@ -131,7 +133,8 @@ def test_admin_slider_login_one_time_proof_and_role_isolation(client, monkeypatc
     authorization = {'Authorization': token}
     permissions = client.get('/api/auth/permissions', headers=authorization).json()['data']
     assert 'ticket:write' in permissions and 'refund:decide' not in permissions
-    assert client.get('/api/menu/routes', headers=authorization).json()['data'] == []
+    menu = client.get('/api/menu/routes', headers=authorization).json()['data']
+    assert menu[0]['children'][0]['path'] == '/ticket/user-ticket'
     assert client.post('/api/auth/logout', headers=authorization).status_code == 200
     assert client.get('/api/auth/permissions', headers=authorization).status_code == 401
     assert client.get('/api/customer/auth/me', headers={'Authorization': 'Bearer ' + token}).status_code == 401
@@ -205,6 +208,83 @@ def test_admin_ticket_contract_permissions_and_distinct_assignees(client):
     assert agent_events[-1]['actorId'] == 'ADM-c'
     assert client.put(path + '/priority', headers=manager_auth, json={'priority': 'LOW'}).status_code == 409
     assert client.get(path + '/messages', headers=manager_auth).json()['data'][-1]['content'] == '补充信息'
+
+
+def test_admin_agent_websocket_ticket_events_and_revocation(client):
+    user = signup(client, 'agent-ws-customer')
+    session = client.post('/api/customer/user/sessions', headers=headers(user)).json()
+    with SessionLocal() as db:
+        account = AdminAccount(id='ADM-ws', username='agent-ws', password_hash=passwords.hash('long-password-ws'),
+                               nickname='坐席', role='AGENT', enabled=True, session_epoch=0)
+        db.add(account)
+        db.commit()
+        auth = {'Authorization': admin_security.issue_admin_token(account)}
+    assert client.get('/api/ticket/ws-credential').status_code == 401
+    credential = client.get('/api/ticket/ws-credential', headers=auth).json()['data']
+    assert credential['agentId'] == 'ADM-ws' and credential['tenantId'] == 'default'
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect('/ws/agent?token=' + auth['Authorization']):
+            pass
+    with client.websocket_connect('/ws/agent?token=' + credential['token']) as agent_ws:
+        agent_ws.send_json({'type': 'ping'})
+        assert agent_ws.receive_json()['type'] == 'pong'
+        ticket_id = session['ticketId']
+        assert client.post(f'/api/customer/user/tickets/{ticket_id}/handoff', headers=headers(user), json={}).status_code == 200
+        assert agent_ws.receive_json()['data']['eventType'] == 'REQUEST_HANDOFF'
+        assert client.post(f'/api/ticket/{ticket_id}/claim', headers=auth).status_code == 200
+        assert agent_ws.receive_json()['data']['eventType'] == 'CLAIM'
+        with client.websocket_connect('/ws/user?token=' + user['token']) as user_ws:
+            user_ws.send_json({'type': 'chat', 'data': {'sessionId': session['sessionId'], 'content': '我有订单问题', 'clientMsgId': 'ws-user-1'}})
+            assert user_ws.receive_json()['type'] == 'chat_accepted'
+            assert user_ws.receive_json()['type'] == 'system'
+            frame = agent_ws.receive_json()
+            assert frame['type'] == 'chat' and frame['data']['content'] == '我有订单问题'
+            reply = client.post(f'/api/ticket/{ticket_id}/reply', headers=auth,
+                                json={'content': '请提供订单号', 'clientMsgId': 'ws-agent-1'})
+            assert reply.status_code == 200
+            assert user_ws.receive_json()['data']['content'] == '请提供订单号'
+            assert agent_ws.receive_json()['data']['content'] == '请提供订单号'
+        assert client.post('/api/auth/logout', headers=auth).status_code == 200
+        agent_ws.send_json({'type': 'ping'})
+        with pytest.raises(WebSocketDisconnect) as closed:
+            agent_ws.receive_json()
+        assert closed.value.code == 1008
+
+
+def test_user_socket_rejects_agent_message_id_even_when_content_matches(client):
+    user = signup(client, 'user-id-collision')
+    session = client.post('/api/customer/user/sessions', headers=headers(user)).json()
+    ticket_id = session['ticketId']
+    auth = {'X-Support-Token': os.environ['SUPPORT_TOKEN']}
+    assert client.post(f'/api/customer/user/tickets/{ticket_id}/handoff', headers=headers(user), json={}).status_code == 200
+    assert client.post(f'/api/support/tickets/{ticket_id}/claim', headers=auth).status_code == 200
+    assert client.post(f'/api/support/tickets/{ticket_id}/reply', headers=auth,
+                       json={'content': '同一内容', 'clientMsgId': 'agent-id'}).status_code == 200
+    with client.websocket_connect('/ws/user?token=' + user['token']) as ws:
+        ws.send_json({'type': 'chat', 'data': {'sessionId': session['sessionId'], 'content': '同一内容', 'clientMsgId': 'agent-id'}})
+        error = ws.receive_json()
+        assert error['type'] == 'error' and error['data']['acceptance'] == 'REJECTED'
+
+
+def test_agent_delivery_identity_store_failure_does_not_undo_customer_handoff(client, monkeypatch):
+    user = signup(client, 'agent-ws-store-error')
+    session = client.post('/api/customer/user/sessions', headers=headers(user)).json()
+    with SessionLocal() as db:
+        account = AdminAccount(id='ADM-ws-error', username='agent-ws-error',
+                               password_hash=passwords.hash('long-password-ws'), nickname='坐席',
+                               role='AGENT', enabled=True, session_epoch=0)
+        db.add(account)
+        db.commit()
+        token = admin_security.issue_agent_ws_token(account)[0]
+    with client.websocket_connect('/ws/agent?token=' + token) as agent_ws:
+        def fail_identity(*_args):
+            raise SQLAlchemyError('temporary identity store error')
+        monkeypatch.setattr(admin_security, 'agent_from_ws_token', fail_identity)
+        response = client.post(f"/api/customer/user/tickets/{session['ticketId']}/handoff", headers=headers(user), json={})
+        assert response.status_code == 200 and response.json()['status'] == 'WAITING_AGENT'
+        with pytest.raises(WebSocketDisconnect) as closed:
+            agent_ws.receive_json()
+        assert closed.value.code == 1011
 
 
 def test_admin_invalid_slider_track_consumes_challenge(client, monkeypatch):

@@ -214,7 +214,7 @@ def csat_summary(
 
 
 async def publish_ticket_event(ticket: Ticket, event: TicketEvent) -> None:
-    await connections.publish(ticket.user_id, {
+    await connections.publish_to_all(ticket.user_id, {
         'type': 'ticket_event',
         'data': {
             'ticketId': ticket.id,
@@ -465,7 +465,7 @@ def receipt(session_id: str, client_id: str, user: User = Depends(current_user),
 
 
 @router.post('/user/tickets/{ticket_id}/handoff')
-def handoff(ticket_id: str, data: Reason, user: User = Depends(current_user), db: Session = Depends(get_db)):
+async def handoff(ticket_id: str, data: Reason, user: User = Depends(current_user), db: Session = Depends(get_db)):
     ticket = owned_ticket(db, user.id, ticket_id)
     db.refresh(ticket, with_for_update=True)
     if ticket.status != 'AI_SERVING':
@@ -473,24 +473,33 @@ def handoff(ticket_id: str, data: Reason, user: User = Depends(current_user), db
     ticket.status = 'WAITING_AGENT'
     ticket.handoff_reason = data.reason
     ticket.updated_at_ms = now_ms()
-    db.add(TicketEvent(ticket_id=ticket.id, event_type='REQUEST_HANDOFF', from_status='AI_SERVING',
-                       to_status=ticket.status, actor_type='USER', note=data.reason, created_at_ms=ticket.updated_at_ms))
+    event = TicketEvent(ticket_id=ticket.id, event_type='REQUEST_HANDOFF', from_status='AI_SERVING',
+                        to_status=ticket.status, actor_type='USER', actor_id=user.id,
+                        note=data.reason, created_at_ms=ticket.updated_at_ms)
+    db.add(event)
     db.commit()
+    await connections.publish_agents({'type': 'ticket_event', 'data': {'ticketId': ticket.id, 'eventId': event.id,
+        'eventType': event.event_type, 'fromStatus': 'AI_SERVING', 'toStatus': ticket.status,
+        'actorType': 'USER', 'ts': event.created_at_ms}})
     return ticket_view(ticket)
 
 
 @router.post('/user/tickets/{ticket_id}/confirm')
-def confirm(ticket_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+async def confirm(ticket_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     ticket = owned_ticket(db, user.id, ticket_id)
     db.refresh(ticket, with_for_update=True)
     if ticket.status != 'WAITING_CONFIRM':
         raise HTTPException(409, '当前工单不需要确认')
     timestamp = now_ms()
     ticket.status, ticket.updated_at_ms = 'RESOLVED', timestamp
-    db.add(TicketEvent(ticket_id=ticket.id, event_type='CONFIRM', from_status='WAITING_CONFIRM',
-                       to_status='RESOLVED', actor_type='USER', created_at_ms=timestamp))
+    event = TicketEvent(ticket_id=ticket.id, event_type='CONFIRM', from_status='WAITING_CONFIRM',
+                        to_status='RESOLVED', actor_type='USER', actor_id=user.id, created_at_ms=timestamp)
+    db.add(event)
     invite_csat(db, ticket.session_id, timestamp)
     db.commit()
+    await connections.publish_agents({'type': 'ticket_event', 'data': {'ticketId': ticket.id, 'eventId': event.id,
+        'eventType': event.event_type, 'fromStatus': 'WAITING_CONFIRM', 'toStatus': 'RESOLVED',
+        'actorType': 'USER', 'ts': timestamp}})
     return ticket_view(ticket)
 
 

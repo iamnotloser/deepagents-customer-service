@@ -6,7 +6,8 @@ from sqlalchemy.orm import Session
 
 from . import connections, support
 from .admin import current_admin, result
-from .admin_security import has_permission
+from .admin_security import has_permission, issue_agent_ws_token
+from .config import settings
 from .customer import now_ms
 from .db import get_db
 from .models import AdminAccount, Ticket, TicketEvent
@@ -80,6 +81,13 @@ def page(status: str = '', category: str = '', priority: str = '', assignee: str
     rows = db.scalars(select(Ticket).where(*conditions).order_by(Ticket.updated_at_ms.desc(), Ticket.id.desc())
                       .offset((page_num - 1) * page_size).limit(page_size)).all()
     return result({'total': total, 'items': [admin_ticket_view(row) for row in rows]})
+
+
+@router.get('/ws-credential')
+def ws_credential(account: AdminAccount = Depends(require('user-ticket:view'))):
+    token, expires = issue_agent_ws_token(account)
+    return result({'token': token, 'wsUrl': settings.agent_ws_url, 'expiresAtMs': expires,
+                   'agentId': account.id, 'tenantId': 'default'})
 
 
 @router.get('/{ticket_id}')
@@ -162,7 +170,7 @@ async def transfer(ticket_id: str, data: Transfer | None = None,
                         note=f'转派至 {target_id}', created_at_ms=ticket.updated_at_ms)
     db.add(event)
     db.commit()
-    await connections.publish(ticket.user_id, {'type': 'ticket_event', 'data': {'ticketId': ticket_id,
+    await connections.publish_to_all(ticket.user_id, {'type': 'ticket_event', 'data': {'ticketId': ticket_id,
         'eventId': event.id, 'eventType': 'TRANSFER', 'fromStatus': 'PROCESSING', 'toStatus': 'PROCESSING',
         'actorType': 'AGENT', 'ts': event.created_at_ms}})
     return result(None)
@@ -183,7 +191,7 @@ async def _change_ticket(ticket_id: str, account: AdminAccount, db: Session,
                         note=f'{before} → {value}', created_at_ms=ticket.updated_at_ms)
     db.add(event)
     db.commit()
-    await connections.publish(ticket.user_id, {'type': 'ticket_event', 'data': {'ticketId': ticket.id,
+    await connections.publish_to_all(ticket.user_id, {'type': 'ticket_event', 'data': {'ticketId': ticket.id,
         'eventId': event.id, 'eventType': event_type, 'fromStatus': ticket.status, 'toStatus': ticket.status,
         'actorType': 'AGENT', 'ts': event.created_at_ms}})
 
@@ -223,7 +231,7 @@ async def close(ticket_id: str, data: Close, account: AdminAccount = Depends(req
                         actor_type='AGENT', actor_id=account.id, note=reason, created_at_ms=ticket.updated_at_ms)
     db.add(event)
     db.commit()
-    await connections.publish(ticket.user_id, {'type': 'ticket_event', 'data': {'ticketId': ticket.id,
+    await connections.publish_to_all(ticket.user_id, {'type': 'ticket_event', 'data': {'ticketId': ticket.id,
         'eventId': event.id, 'eventType': 'CLOSE', 'fromStatus': previous, 'toStatus': 'CLOSED',
         'actorType': 'AGENT', 'ts': event.created_at_ms}})
     return result(None)

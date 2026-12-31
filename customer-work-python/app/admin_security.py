@@ -11,6 +11,7 @@ from .models import AdminAccount
 from .security import passwords
 
 ADMIN_AUDIENCE = 'customer-work-admin'
+AGENT_WS_AUDIENCE = 'customer-work-agent-ws'
 ROLE_PERMISSIONS = {
     'ADMIN': frozenset({'admin:manage', 'ticket:read', 'ticket:write', 'refund:read', 'refund:decide',
                         'user-ticket:view', 'user-ticket:claim', 'user-ticket:reply', 'user-ticket:edit',
@@ -54,3 +55,24 @@ def admin_from_token(db: Session, token: str) -> AdminAccount:
 
 def has_permission(account: AdminAccount, permission: str) -> bool:
     return permission in ROLE_PERMISSIONS.get(account.role, frozenset())
+
+
+def issue_agent_ws_token(account: AdminAccount) -> tuple[str, int]:
+    if not account.enabled or not has_permission(account, 'user-ticket:view'):
+        raise HTTPException(403, '没有工单查看权限')
+    expires = datetime.now(timezone.utc) + timedelta(minutes=5)
+    token = jwt.encode({'sub': account.id, 'epoch': account.session_epoch, 'aud': AGENT_WS_AUDIENCE,
+                        'exp': expires}, settings.jwt_secret, algorithm='HS256')
+    return token, int(expires.timestamp() * 1000)
+
+
+def agent_from_ws_token(db: Session, token: str) -> AdminAccount:
+    try:
+        claims = jwt.decode(token, settings.jwt_secret, algorithms=['HS256'], audience=AGENT_WS_AUDIENCE,
+                            options={'require': ['sub', 'epoch', 'aud', 'exp']})
+        account = db.get(AdminAccount, claims['sub'])
+        if not account or not account.enabled or account.session_epoch != claims['epoch'] or not has_permission(account, 'user-ticket:view'):
+            raise ValueError('invalid agent')
+        return account
+    except (jwt.InvalidTokenError, ValueError, KeyError):
+        raise HTTPException(401, '坐席连接凭证无效') from None

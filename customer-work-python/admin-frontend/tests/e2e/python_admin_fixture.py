@@ -1,0 +1,33 @@
+"""Isolated local backend for the browser integration test; never opens the user's database."""
+import os
+from pathlib import Path
+import sys
+
+project = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(project))
+port = int(os.environ['TEST_ADMIN_PORT'])
+os.environ['DATABASE_URL'] = 'sqlite:///' + Path(os.environ['TEST_ADMIN_DB']).as_posix()
+os.environ['JWT_SECRET'] = 'isolated-browser-test-secret-at-least-32-bytes'
+os.environ['AGENT_WS_URL'] = f'ws://127.0.0.1:{port}/ws/agent'
+
+import uvicorn
+from app import admin_captcha
+from app.db import Base, SessionLocal, engine
+from app.main import app
+from app.models import AdminAccount, Ticket, User
+from app.security import passwords
+
+# The deterministic challenge exists only inside this isolated test process.
+original_randbelow = admin_captcha.secrets.randbelow
+admin_captcha.secrets.randbelow = lambda n: 50 if n == 193 else 10 if n == 61 else original_randbelow(n)
+Base.metadata.create_all(engine)
+with SessionLocal() as db:
+    db.add(AdminAccount(id='ADM-test', username='test-admin', password_hash=passwords.hash('test-admin-password'),
+                        nickname='测试坐席', role='ADMIN', enabled=True, session_epoch=0))
+    db.add(User(id='U-test', username='test-customer', password_hash=passwords.hash('test-customer-password'),
+                nickname='测试用户', phone='', session_epoch=0))
+    db.add(Ticket(id='T-test', session_id='S-test', user_id='U-test', title='联调测试工单', category='CONSULT',
+                  priority='NORMAL', status='WAITING_AGENT', created_at_ms=1700000000000, updated_at_ms=1700000000000))
+    db.commit()
+
+uvicorn.run(app, host='127.0.0.1', port=port, log_level='warning')

@@ -154,7 +154,7 @@ async def transition_for(ticket_id: str, action: str, operator: str, db: Session
                         to_status=target, actor_type='AGENT', actor_id=operator, created_at_ms=timestamp)
     db.add(event)
     db.commit()
-    await connections.publish(ticket.user_id, {'type': 'ticket_event', 'data': {'ticketId': ticket.id,
+    await connections.publish_to_all(ticket.user_id, {'type': 'ticket_event', 'data': {'ticketId': ticket.id,
         'eventId': event.id, 'eventType': event_type, 'fromStatus': previous,
         'toStatus': target, 'actorType': 'AGENT', 'ts': timestamp}})
     return ticket_view(ticket)
@@ -176,7 +176,7 @@ async def claim_for(ticket_id: str, operator: str, db: Session):
     db.add(event)
     db.commit()
     ticket = db.get(Ticket, ticket_id)
-    await connections.publish(ticket.user_id, {'type': 'ticket_event', 'data': {'ticketId': ticket.id,
+    await connections.publish_to_all(ticket.user_id, {'type': 'ticket_event', 'data': {'ticketId': ticket.id,
         'eventId': event.id, 'eventType': event.event_type, 'fromStatus': 'WAITING_AGENT',
         'toStatus': 'PROCESSING', 'actorType': 'AGENT', 'ts': timestamp}})
     return ticket_view(ticket)
@@ -224,7 +224,7 @@ async def reply_for(ticket_id: str, data: Reply, operator: str, db: Session):
             return message_view(saved)
         raise HTTPException(409, '消息标识已用于不同的消息') from None
     output = message_view(message)
-    await connections.publish(ticket.user_id, {'type': 'chat', 'data': {'id': output['id'], 'messageId': output['messageId'],
+    await connections.publish_to_all(ticket.user_id, {'type': 'chat', 'data': {'id': output['id'], 'messageId': output['messageId'],
         'sessionId': output['sessionId'], 'ticketId': output['ticketId'], 'senderType': 'AGENT',
         'senderId': operator, 'content': output['content'], 'ts': output['createdAtMs']}})
     return output
@@ -261,7 +261,7 @@ async def resolve_for(ticket_id: str, operator: str, note: str | None, db: Sessi
                         note=note, created_at_ms=ticket.updated_at_ms)
     db.add(event)
     db.commit()
-    await connections.publish(ticket.user_id, {'type': 'ticket_event', 'data': {'ticketId': ticket.id,
+    await connections.publish_to_all(ticket.user_id, {'type': 'ticket_event', 'data': {'ticketId': ticket.id,
         'eventId': event.id, 'eventType': event.event_type, 'fromStatus': 'PROCESSING',
         'toStatus': 'WAITING_CONFIRM', 'actorType': 'AGENT', 'ts': event.created_at_ms}})
     return ticket_view(ticket)

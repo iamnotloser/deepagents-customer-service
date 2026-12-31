@@ -1,0 +1,96 @@
+import { spawn } from 'node:child_process'
+import { mkdtemp, rmdir, unlink } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { expect, test } from '@playwright/test'
+
+test('原运营后台与隔离 Python 后端完成登录、接单和回复', async ({ page }) => {
+  test.setTimeout(90_000)
+  page.setDefaultTimeout(10_000)
+  const project = resolve(process.cwd(), '..')
+  const python = join(project, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
+  test.skip(!existsSync(python), '需要项目的 Python 虚拟环境')
+  const temporary = await mkdtemp(join(tmpdir(), 'customer-admin-e2e-'))
+  const database = join(temporary, 'test.db')
+  const socket = createServer()
+  await new Promise<void>((resolveReady, reject) => socket.once('error', reject).listen(0, '127.0.0.1', resolveReady))
+  const address = socket.address()
+  if (!address || typeof address === 'string') throw new Error('未能分配测试端口')
+  const port = address.port
+  await new Promise<void>((resolveClosed) => socket.close(() => resolveClosed()))
+  const backend = spawn(python, [join(process.cwd(), 'tests/e2e/python_admin_fixture.py')], {
+    cwd: project,
+    env: { ...process.env, TEST_ADMIN_DB: database, TEST_ADMIN_PORT: String(port) },
+    stdio: 'ignore',
+  })
+  const origin = `http://127.0.0.1:${port}`
+  try {
+    await expect.poll(async () => {
+      if (backend.exitCode !== null) throw new Error(`测试后端提前退出：${backend.exitCode}`)
+      try { return (await fetch(`${origin}/health`)).status } catch { return 0 }
+    }, { timeout: 30_000 }).toBe(200)
+    await page.route((url) => url.pathname.startsWith('/api/'), async (route) => {
+      const url = new URL(route.request().url())
+      const response = await route.fetch({ url: `${origin}${url.pathname}${url.search}` })
+      await route.fulfill({ response })
+    })
+    await page.goto('/login')
+    await page.locator('#login-username').fill('test-admin')
+    await page.locator('#login-password').fill('test-admin-password')
+    await page.locator('[data-login-captcha-entry]').click()
+    const slider = page.getByRole('slider', { name: '拖动验证码' })
+    await expect(slider).toHaveAttribute('aria-disabled', 'false')
+    await slider.focus()
+    await page.keyboard.press('Home')
+    await page.waitForTimeout(150)
+    const start = await slider.boundingBox()
+    await page.keyboard.press('End')
+    await page.waitForTimeout(150)
+    const end = await slider.boundingBox()
+    if (!start || !end) throw new Error('滑块位置不可见')
+    await page.keyboard.press('Home')
+    await page.waitForTimeout(150)
+    const x = start.x + start.width / 2
+    const y = start.y + start.height / 2
+    const travel = end.x - start.x
+    const target = Math.round(114 * 1000 / 264) / 1000
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    for (let step = 1; step <= 10; step++) {
+      await page.mouse.move(x + travel * target * step / 10, y + (step % 2 ? 1 : -1))
+      await page.waitForTimeout(40)
+    }
+    await page.mouse.up()
+    await expect(page).toHaveURL(/\/home$/, { timeout: 15_000 })
+    await page.goto('/ticket/user-ticket')
+    await expect(page.getByText('实时在线', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: '打开工单：联调测试工单' }).click()
+    const information = page.getByRole('button', { name: '工单信息', exact: true })
+    if (await information.isVisible()) await information.click()
+    await page.getByRole('button', { name: '接入工单', exact: true }).click()
+    const drawer = page.getByRole('dialog', { name: '工单信息' })
+    if (await drawer.isVisible()) await drawer.getByRole('button', { name: '关闭此对话框' }).click()
+    const reply = page.getByLabel('回复客户', { exact: true })
+    await expect(reply).toBeEditable()
+    await reply.fill('您好，我来处理这个问题')
+    const accepted = page.waitForResponse((response) => response.url().endsWith('/api/ticket/T-test/reply')
+      && response.request().method() === 'POST')
+    await page.getByRole('button', { name: '发送', exact: true }).click()
+    const response = await accepted
+    expect(response.status()).toBe(200)
+    expect((await response.json()).data.content).toBe('您好，我来处理这个问题')
+    await expect(page.getByText('您好，我来处理这个问题', { exact: true })).toBeVisible()
+    await expect(page.getByText('实时在线', { exact: true })).toBeVisible()
+  } finally {
+    backend.kill()
+    await new Promise<void>((done) => {
+      if (backend.exitCode !== null) return done()
+      backend.once('exit', () => done())
+      setTimeout(done, 3000)
+    })
+    for (const suffix of ['', '-journal', '-wal', '-shm']) await unlink(database + suffix).catch(() => {})
+    await rmdir(temporary).catch(() => {})
+  }
+})

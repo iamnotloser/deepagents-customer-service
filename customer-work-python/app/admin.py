@@ -102,9 +102,15 @@ def permissions(account: AdminAccount = Depends(current_admin)):
 
 
 @router.get('/menu/routes')
-def menu_routes(_account: AdminAccount = Depends(current_admin)):
-    # Do not advertise unsupported pages; populated as their Python APIs are integrated.
-    return result([])
+def menu_routes(account: AdminAccount = Depends(current_admin)):
+    if 'user-ticket:view' not in ROLE_PERMISSIONS.get(account.role, ()):
+        return result([])
+    child = {'id': 131, 'name': '用户工单', 'path': '/ticket/user-ticket', 'icon': 'Tickets',
+             'iconType': 'library', 'permCode': 'user-ticket', 'sort': 1, 'agentCode': None,
+             'capabilities': None, 'dynamic': False, 'children': []}
+    return result([{'id': 130, 'name': '客服运营', 'path': None, 'icon': 'Service',
+                    'iconType': 'library', 'permCode': 'ticket', 'sort': 1, 'agentCode': None,
+                    'capabilities': None, 'dynamic': False, 'children': [child]}])
 
 
 @router.get('/menu/version')

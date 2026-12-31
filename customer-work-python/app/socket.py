@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from . import agent, connections
+from .admin_security import agent_from_ws_token
 from .customer import new_id, now_ms, submit_refund_form
 from .db import SessionLocal
 from .models import Message, SlotFillingProgress, Ticket, TicketEvent
@@ -15,6 +16,34 @@ from .security import user_from_token
 router = APIRouter()
 REFUND_REQUEST = re.compile(r'(我要|我想|申请|帮我|需要).{0,6}(退款|退钱)')
 REFUND_INFORMATION = re.compile(r'(退款|退钱).{0,4}(进度|状态|到账|规则|政策|时间|多久)')
+
+
+@router.websocket('/ws/agent')
+async def agent_socket(ws: WebSocket):
+    token = ws.query_params.get('token', '')
+    with SessionLocal() as db:
+        try:
+            agent_from_ws_token(db, token)
+        except HTTPException:
+            await ws.close(code=1008)
+            return
+    await ws.accept()
+    connections.agent_connections[ws] = token
+    try:
+        while True:
+            frame = await ws.receive_json()
+            with SessionLocal() as db:
+                try:
+                    agent_from_ws_token(db, token)
+                except HTTPException:
+                    await ws.close(code=1008)
+                    return
+            if isinstance(frame, dict) and frame.get('type') == 'ping':
+                await ws.send_json({'type': 'pong', 'data': {}})
+    except WebSocketDisconnect:
+        return
+    finally:
+        connections.agent_connections.pop(ws, None)
 
 
 @router.websocket('/ws/user')
@@ -54,7 +83,7 @@ async def user_socket(ws: WebSocket):
                     await ws.send_json({'type': 'error', 'data': {'message': '会话不可用或已转人工', 'sessionId': session_id, 'clientMsgId': client_id, 'acceptance': 'REJECTED'}})
                     continue
                 saved = db.scalar(select(Message).where(Message.session_id == session_id, Message.client_msg_id == client_id))
-                if saved and saved.content != content:
+                if saved and (saved.sender_type != 'USER' or saved.sender_id != user_id or saved.content != content):
                     await ws.send_json({'type': 'error', 'data': {'message': '消息标识已用于不同内容', 'sessionId': session_id, 'clientMsgId': client_id, 'acceptance': 'REJECTED'}})
                     continue
                 duplicate = saved is not None
@@ -108,15 +137,23 @@ async def user_socket(ws: WebSocket):
             await ws.send_json({'type': 'chat_accepted', 'data': receipt})
             if duplicate:
                 continue
+            await connections.publish_agents({'type': 'chat', 'data': {'id': saved.id, 'messageId': saved.message_id,
+                'sessionId': session_id, 'ticketId': ticket_id, 'senderType': 'USER', 'senderId': user_id,
+                'content': content, 'ts': saved.created_at_ms}})
             if handoff_event_id is not None:
-                await ws.send_json({'type': 'ticket_event', 'data': {'ticketId': ticket_id, 'eventId': handoff_event_id,
+                event_frame = {'type': 'ticket_event', 'data': {'ticketId': ticket_id, 'eventId': handoff_event_id,
                     'eventType': 'REQUEST_HANDOFF', 'fromStatus': 'AI_SERVING', 'toStatus': 'WAITING_AGENT',
-                    'actorType': 'USER', 'ts': now_ms()}})
+                    'actorType': 'USER', 'ts': now_ms()}}
+                await ws.send_json(event_frame)
+                await connections.publish_agents(event_frame)
             if status != 'AI_SERVING':
                 await ws.send_json({'type': 'system', 'data': {'content': '已收到消息，请等待人工客服处理。',
                     'sessionId': session_id, 'ticketId': ticket_id, 'ts': now_ms()}})
                 continue
             if refund_bot is not None:
+                await connections.publish_agents({'type': 'chat', 'data': {'id': refund_bot.id,
+                    'messageId': refund_bot.message_id, 'sessionId': session_id, 'ticketId': ticket_id,
+                    'senderType': 'BOT', 'senderId': None, 'content': refund_bot.content, 'ts': refund_bot.created_at_ms}})
                 await ws.send_json({'type': 'chat_done', 'data': {'id': refund_bot.id, 'messageId': refund_bot.message_id,
                     'clientMsgId': client_id, 'sessionId': session_id, 'ticketId': ticket_id, 'content': refund_bot.content,
                     'ts': refund_bot.created_at_ms, 'finishReason': 'MODEL_STOP', 'traceId': '',
@@ -137,6 +174,9 @@ async def user_socket(ws: WebSocket):
                     db.add(bot)
                     db.commit()
                     saved_bot = message_view(bot)
+                await connections.publish_agents({'type': 'chat', 'data': {'id': saved_bot['id'],
+                    'messageId': saved_bot['messageId'], 'sessionId': session_id, 'ticketId': ticket_id,
+                    'senderType': 'BOT', 'senderId': None, 'content': reply, 'ts': saved_bot['createdAtMs']}})
                 await ws.send_json({'type': 'chat_done', 'data': {'id': saved_bot['id'], 'messageId': saved_bot['messageId'],
                     'clientMsgId': client_id, 'sessionId': session_id, 'ticketId': ticket_id, 'content': reply,
                     'ts': saved_bot['createdAtMs'], 'finishReason': 'MODEL_STOP', 'traceId': '',
