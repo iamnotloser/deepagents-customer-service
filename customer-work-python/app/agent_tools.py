@@ -14,6 +14,32 @@ from .models import AfterSalesRequest, ApprovalRequest, InvoiceRequest, Message,
 from .security import user_from_token
 
 
+def customer_price_protection_tool(user_id: str):
+    @tool
+    def check_price_protection(order_id: str) -> str:
+        """查询本人订单金额以核实价保诉求。价格变动和规则尚未核实，不能确认资格或补差。"""
+        order_id = order_id.strip()
+        try:
+            if not order_id or len(order_id) > 40:
+                raise ValueError('invalid order')
+            order_id.encode('utf-8')
+        except (ValueError, UnicodeEncodeError):
+            return json.dumps({'error': '订单不存在或无权查看'}, ensure_ascii=False)
+        try:
+            with SessionLocal() as db:
+                order = db.scalar(select(Order).where(Order.id == order_id, Order.user_id == user_id))
+                if not order:
+                    return json.dumps({'error': '订单不存在或无权查看'}, ensure_ascii=False)
+                return json.dumps({
+                    'orderId': order.id,
+                    'orderAmount': order.amount,
+                    'note': '是否符合价保条件尚未确认，需核实价格变动与适用规则；未计算或发放补差。',
+                }, ensure_ascii=False)
+        except SQLAlchemyError:
+            return json.dumps({'error': '价保查询暂时不可用，请稍后重试'}, ensure_ascii=False)
+    return check_price_protection
+
+
 def customer_progress_tool(user_id: str):
     @tool
     def query_order_after_sales(order_id: str) -> str:
