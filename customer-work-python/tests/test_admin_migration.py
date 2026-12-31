@@ -39,3 +39,25 @@ def test_admin_migration_upgrade_and_downgrade(tmp_path):
         assert not connection.execute("SELECT name FROM sqlite_master WHERE name='admin_accounts'").fetchall()
         assert 'actor_id' not in {row[1] for row in connection.execute('PRAGMA table_info(ticket_events)')}
         assert not connection.execute("SELECT name FROM sqlite_master WHERE name IN ('after_sales_requests','invoice_requests','semantic_cache_entries')").fetchall()
+
+
+def test_logistics_migration_preserves_existing_orders(tmp_path):
+    project = Path(__file__).resolve().parents[1]
+    database = tmp_path / 'logistics.db'
+    env = dict(os.environ, DATABASE_URL='sqlite:///' + database.as_posix())
+    def alembic(*args):
+        result = subprocess.run([sys.executable, '-m', 'alembic', *args], cwd=project,
+                                env=env, capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+    alembic('upgrade', 'c07f1a9d2b64')
+    with sqlite3.connect(database) as connection:
+        connection.execute("INSERT INTO users (id, username, password_hash, nickname, phone, session_epoch) VALUES ('u', 'u', 'x', 'u', '', 0)")
+        connection.execute("INSERT INTO demo_orders (id, user_id, product_name, amount, status, created_at_ms) VALUES ('o', 'u', 'product', '12', 'SHIPPED', 1)")
+    alembic('upgrade', 'head')
+    with sqlite3.connect(database) as connection:
+        assert connection.execute("SELECT amount, logistics_trace FROM demo_orders WHERE id='o'").fetchone() == ('12', None)
+        connection.execute("UPDATE demo_orders SET logistics_trace='delivered' WHERE id='o'")
+    alembic('downgrade', 'c07f1a9d2b64')
+    with sqlite3.connect(database) as connection:
+        assert 'logistics_trace' not in {row[1] for row in connection.execute('PRAGMA table_info(demo_orders)')}
+        assert connection.execute("SELECT amount FROM demo_orders WHERE id='o'").fetchone() == ('12',)

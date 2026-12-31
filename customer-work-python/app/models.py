@@ -93,6 +93,7 @@ class Order(Base):
     amount: Mapped[str] = mapped_column(String(30))
     status: Mapped[str] = mapped_column(String(30))
     receiver_addr: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    logistics_trace: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at_ms: Mapped[int] = mapped_column(BigInteger)
 
 

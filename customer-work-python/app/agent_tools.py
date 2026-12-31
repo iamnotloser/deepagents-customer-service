@@ -14,6 +14,29 @@ from .models import AfterSalesRequest, ApprovalRequest, InvoiceRequest, Message,
 from .security import user_from_token
 
 
+def customer_logistics_tool(user_id: str):
+    @tool
+    def query_order_logistics(order_id: str) -> str:
+        """查询本人订单已记录的物流轨迹。无记录不代表未发货，不推测物流进度。"""
+        order_id = order_id.strip()
+        try:
+            if not order_id or len(order_id) > 40:
+                raise ValueError('invalid order')
+            order_id.encode('utf-8')
+        except (ValueError, UnicodeEncodeError):
+            return json.dumps({'error': '订单不存在或无权查看'}, ensure_ascii=False)
+        try:
+            with SessionLocal() as db:
+                order = db.scalar(select(Order).where(Order.id == order_id, Order.user_id == user_id))
+                if not order:
+                    return json.dumps({'error': '订单不存在或无权查看'}, ensure_ascii=False)
+                return json.dumps({'orderId': order.id, 'logisticsTrace': order.logistics_trace or None,
+                                   'note': '仅展示已记录的物流轨迹；无记录不代表未发货。'}, ensure_ascii=False)
+        except SQLAlchemyError:
+            return json.dumps({'error': '物流查询暂时不可用，请稍后重试'}, ensure_ascii=False)
+    return query_order_logistics
+
+
 def customer_price_protection_tool(user_id: str):
     @tool
     def check_price_protection(order_id: str) -> str:

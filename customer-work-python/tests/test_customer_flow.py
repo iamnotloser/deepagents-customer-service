@@ -1904,6 +1904,36 @@ def test_agent_progress_tool_reads_only_owned_order_and_session(client, monkeypa
     assert '暂时不可用' in failure and 'secret SQL' not in failure
 
 
+def test_recorded_logistics_visible_only_to_owner_and_authorized_agent(client, monkeypatch):
+    import json
+    from app import agent_tools
+    owner = signup(client, 'logistics-owner')
+    other = signup(client, 'logistics-other')
+    order_id = client.get('/api/customer/user/orders', headers=headers(owner)).json()[0]['orderId']
+    url = f'/api/customer/user/orders/{order_id}'
+    tool = agent_tools.customer_logistics_tool(owner['userId'])
+    assert client.get(url, headers=headers(owner)).json()['logisticsTrace'] is None
+    assert json.loads(tool.invoke({'order_id': order_id}))['logisticsTrace'] is None
+    with SessionLocal() as db:
+        db.get(Order, order_id).logistics_trace = '已揽收 → 运输中'
+        account = AdminAccount(id='ADM-logistics', username='logistics-agent', password_hash='unused',
+                               nickname='坐席', role='AGENT', enabled=True, session_epoch=0)
+        db.add(account)
+        db.commit()
+        admin_token = admin_security.issue_admin_token(account)
+    assert client.get(url, headers=headers(owner)).json()['logisticsTrace'] == '已揽收 → 运输中'
+    assert client.get(url, headers=headers(other)).status_code == 404
+    assert client.get(f'/api/ticket/orders/{order_id}', headers={'Authorization': admin_token}).json()['data']['logisticsTrace'] == '已揽收 → 运输中'
+    assert json.loads(tool.invoke({'order_id': order_id}))['logisticsTrace'] == '已揽收 → 运输中'
+    denied = json.loads(agent_tools.customer_logistics_tool(other['userId']).invoke({'order_id': order_id}))
+    assert denied == json.loads(tool.invoke({'order_id': 'missing'}))
+    assert 'error' in json.loads(tool.invoke({'order_id': 'x' * 41}))
+    assert 'error' in json.loads(tool.invoke({'order_id': 'x\ud800'}))
+    monkeypatch.setattr(agent_tools, 'SessionLocal', lambda: (_ for _ in ()).throw(SQLAlchemyError('secret SQL')))
+    failure = tool.invoke({'order_id': order_id})
+    assert '暂时不可用' in failure and 'secret SQL' not in failure
+
+
 def test_agent_price_protection_tool_only_reports_owned_order_facts(client, monkeypatch):
     import json
     from app import agent_tools
@@ -1946,6 +1976,7 @@ def test_deep_agent_registers_authenticated_progress_tool(client, monkeypatch):
     assert result == '测试答复'
     assert 'query_order_after_sales' in [item.name for item in captured['tools']]
     assert 'check_price_protection' in [item.name for item in captured['tools']]
+    assert 'query_order_logistics' in [item.name for item in captured['tools']]
     assert captured['history'][0]['content'] == '进度如何'
 
 

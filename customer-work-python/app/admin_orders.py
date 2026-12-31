@@ -50,7 +50,7 @@ def detail(order_id: str, _account: AdminAccount = Depends(require('user-order:v
     row = db.execute(select(Order, User.username).join(User, User.id == Order.user_id).where(Order.id == order_id)).first()
     if not row:
         raise HTTPException(404, '订单不存在')
-    return result({**order_view(row[0], row[1]), 'logisticsTrace': None})
+    return result({**order_view(row[0], row[1]), 'logisticsTrace': row[0].logistics_trace})
 
 
 class AddressInput(BaseModel):
