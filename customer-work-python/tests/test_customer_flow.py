@@ -1923,3 +1923,34 @@ def test_deep_agent_registers_authenticated_progress_tool(client, monkeypatch):
     assert result == '测试答复'
     assert 'query_order_after_sales' in [item.name for item in captured['tools']]
     assert captured['history'][0]['content'] == '进度如何'
+
+
+def test_admin_order_directory_read_only_filters_and_permissions(client):
+    first = signup(client, 'orders-first')
+    other = signup(client, 'orders-second')
+    first_order = client.get('/api/customer/user/orders', headers=headers(first)).json()[0]['orderId']
+    assert client.get('/api/ticket/orders/page').status_code == 401
+    assert client.get('/api/ticket/orders/page', headers=headers(first)).status_code == 401
+    with SessionLocal() as db:
+        account = AdminAccount(id='ADM-orders', username='orders-agent', password_hash='unused',
+                               nickname='坐席', role='AGENT', enabled=True, session_epoch=0)
+        db.add(account)
+        db.commit()
+        token = admin_security.issue_admin_token(account)
+    auth = {'Authorization': token}
+    permissions = client.get('/api/auth/permissions', headers=auth).json()['data']
+    assert 'user-order:view' in permissions and 'user-order:edit' not in permissions
+    menu = client.get('/api/menu/routes', headers=auth).json()['data']
+    assert any(child['path'] == '/ticket/user-order' for child in menu[0]['children'])
+    result = client.get('/api/ticket/orders/page', headers=auth, params={'username': 'first', 'status': '已发货'}).json()['data']
+    assert result['total'] == 1 and result['items'][0]['orderId'] == first_order
+    assert result['items'][0]['username'] == 'orders-first'
+    assert result['items'][0]['receiverAddr'] is None
+    assert client.get('/api/ticket/orders/page', headers=auth, params={'username': '%'}).json()['data']['total'] == 0
+    assert client.get('/api/ticket/orders/page', headers=auth, params={'userId': other['userId']}).json()['data']['total'] == 1
+    assert client.get('/api/ticket/orders/page', headers=auth, params={'orderId': first_order[:-1]}).json()['data']['total'] == 0
+    assert client.get('/api/ticket/orders/page', headers=auth, params={'pageNum': 0}).status_code == 422
+    detail = client.get(f'/api/ticket/orders/{first_order}', headers=auth).json()['data']
+    assert detail['orderId'] == first_order and detail['logisticsTrace'] is None
+    assert client.get('/api/ticket/orders/not-found', headers=auth).status_code == 404
+    assert client.post(f'/api/ticket/orders/{first_order}/cancel', headers=auth, json={'reason': 'test'}).status_code == 404

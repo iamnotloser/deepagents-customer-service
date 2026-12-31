@@ -111,9 +111,12 @@ def menu_routes(account: AdminAccount = Depends(current_admin)):
     after_sales = {'id': 132, 'name': '售后处理', 'path': '/ticket/after-sales', 'icon': 'RefreshLeft',
                    'iconType': 'library', 'permCode': 'after-sales', 'sort': 2, 'agentCode': None,
                    'capabilities': None, 'dynamic': False, 'children': []}
+    orders = {'id': 133, 'name': '用户订单', 'path': '/ticket/user-order', 'icon': 'List',
+              'iconType': 'library', 'permCode': 'user-order', 'sort': 3, 'agentCode': None,
+              'capabilities': None, 'dynamic': False, 'children': []}
     return result([{'id': 130, 'name': '客服运营', 'path': None, 'icon': 'Service',
                     'iconType': 'library', 'permCode': 'ticket', 'sort': 1, 'agentCode': None,
-                    'capabilities': None, 'dynamic': False, 'children': [child, after_sales]}])
+                    'capabilities': None, 'dynamic': False, 'children': [child, after_sales, orders]}])
 
 
 @router.get('/menu/version')

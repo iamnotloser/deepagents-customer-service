@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pathlib import Path
 from sqlalchemy import text
 
-from . import admin, admin_after_sales, admin_tickets, avatars, customer, customer_after_sales, socket, support
+from . import admin, admin_after_sales, admin_orders, admin_tickets, avatars, customer, customer_after_sales, socket, support
 from .config import settings
 from .db import engine
 
@@ -40,6 +40,7 @@ app.include_router(support.router)
 app.include_router(admin.router)
 app.include_router(admin_tickets.router)
 app.include_router(admin_after_sales.router)
+app.include_router(admin_orders.router)
 
 
 @app.get('/api/avatars/{key:path}', include_in_schema=False)
