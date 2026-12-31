@@ -26,7 +26,7 @@ def main():
         except IntegrityError:
             db.rollback()
             raise SystemExit('初始化冲突，请核对后台账号。') from None
-    print('初始后台账号已创建。后台登录接口仍需后续对接。')
+    print('初始后台账号已创建。可使用该账号登录本机运营后台。')
 
 
 if __name__ == '__main__':

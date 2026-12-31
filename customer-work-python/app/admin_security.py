@@ -26,13 +26,13 @@ def authenticate(db: Session, username: str, password: str) -> AdminAccount | No
     return account
 
 
-def issue_admin_token(account: AdminAccount) -> str:
+def issue_admin_token(account: AdminAccount, remember: bool = False) -> str:
     if len(settings.jwt_secret) < 32:
         raise RuntimeError('JWT_SECRET must contain at least 32 characters')
     if not account.enabled or account.role not in ROLE_PERMISSIONS:
         raise ValueError('account is not eligible for a session')
     return jwt.encode({'sub': account.id, 'epoch': account.session_epoch, 'aud': ADMIN_AUDIENCE,
-                       'exp': datetime.now(timezone.utc) + timedelta(hours=8)},
+                       'exp': datetime.now(timezone.utc) + (timedelta(days=7) if remember else timedelta(hours=8))},
                       settings.jwt_secret, algorithm='HS256')
 
 

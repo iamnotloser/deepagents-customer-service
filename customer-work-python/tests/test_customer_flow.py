@@ -18,7 +18,8 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from app import admin_security, agent, attachments, avatars, customer
+from app import admin, admin_security, agent, attachments, avatars, customer
+from app.admin_captcha import CaptchaStore
 from app.db import Base, SessionLocal, engine
 from app.main import app
 from app.models import AdminAccount, ApprovalRequest, ChatAttachment, CsatSurvey, Message, Order, SlotFillingProgress, User
@@ -89,6 +90,82 @@ def test_bootstrap_admin_creates_only_first_account_without_default_password(cli
         assert admin.password_hash != 'strong-local-password'
     with pytest.raises(SystemExit, match='已有后台账号'):
         bootstrap_admin.main()
+
+
+def test_admin_slider_login_one_time_proof_and_role_isolation(client, monkeypatch):
+    store = CaptchaStore()
+    now = [10.0]
+    store.clock = lambda: now[0]
+    monkeypatch.setattr(admin, 'captcha', store)
+    user = signup(client, 'admin-auth-customer')
+    with SessionLocal() as db:
+        db.add(AdminAccount(id='ADM-login', username='operator-login', password_hash=passwords.hash('long-password-123'),
+                            nickname='坐席', role='AGENT', enabled=True, session_epoch=0))
+        db.commit()
+    assert client.get('/api/auth/permissions', headers=headers(user)).status_code == 401
+
+    def get_proof():
+        challenge = client.post('/api/auth/login-captcha/challenge').json()['data']
+        assert challenge['backgroundImage'].startswith('data:image/png;base64,iVBOR')
+        assert 'targetX' not in challenge
+        target = store.challenges[challenge['challengeId']][2]
+        points = [{'x': round(target * i / 5), 'y': 0, 't': i * 100} for i in range(6)]
+        request = {'challengeId': challenge['challengeId'], 'placementX': target, 'trajectory': points}
+        now[0] += .5
+        assert client.post('/api/auth/login-captcha/verify', headers={'User-Agent': 'different'}, json=request).status_code == 400
+        response = client.post('/api/auth/login-captcha/verify', json=request)
+        assert response.status_code == 200
+        assert client.post('/api/auth/login-captcha/verify', json=request).status_code == 400
+        return response.json()['data']['proof']
+
+    proof = get_proof()
+    payload = {'username': 'operator-login', 'password': 'wrong-password', 'captchaProof': proof}
+    assert client.post('/api/auth/login', json=payload).status_code == 401
+    payload['password'] = 'long-password-123'
+    assert client.post('/api/auth/login', json=payload).status_code == 400
+    payload['captchaProof'] = get_proof()
+    response = client.post('/api/auth/login', json=payload)
+    assert response.status_code == 200
+    assert response.headers['cache-control'] == 'no-store'
+    token = response.json()['data']['token']
+    authorization = {'Authorization': token}
+    permissions = client.get('/api/auth/permissions', headers=authorization).json()['data']
+    assert 'ticket:write' in permissions and 'refund:decide' not in permissions
+    assert client.get('/api/menu/routes', headers=authorization).json()['data'] == []
+    assert client.post('/api/auth/logout', headers=authorization).status_code == 200
+    assert client.get('/api/auth/permissions', headers=authorization).status_code == 401
+    assert client.get('/api/customer/auth/me', headers={'Authorization': 'Bearer ' + token}).status_code == 401
+
+
+def test_admin_slider_rejects_expired_invalid_and_rate_limited_challenges(client, monkeypatch):
+    store = CaptchaStore()
+    now = [10.0]
+    store.clock = lambda: now[0]
+    monkeypatch.setattr(admin, 'captcha', store)
+    challenge = client.post('/api/auth/login-captcha/challenge').json()['data']
+    target = store.challenges[challenge['challengeId']][2]
+    points = [{'x': round(target * i / 5), 'y': 0, 't': i * 100} for i in range(6)]
+    now[0] += 121
+    payload = {'challengeId': challenge['challengeId'], 'placementX': target, 'trajectory': points}
+    assert client.post('/api/auth/login-captcha/verify', json=payload).status_code == 400
+    for _ in range(30):
+        assert client.post('/api/auth/login-captcha/challenge').status_code == 200
+    assert client.post('/api/auth/login-captcha/challenge').status_code == 429
+
+
+def test_admin_invalid_slider_track_consumes_challenge(client, monkeypatch):
+    store = CaptchaStore()
+    now = [10.0]
+    store.clock = lambda: now[0]
+    monkeypatch.setattr(admin, 'captcha', store)
+    challenge = client.post('/api/auth/login-captcha/challenge').json()['data']
+    target = store.challenges[challenge['challengeId']][2]
+    points = [{'x': round(target * i / 5), 'y': 0, 't': i * 100} for i in range(6)]
+    payload = {'challengeId': challenge['challengeId'], 'placementX': target, 'trajectory': points}
+    now[0] += .5
+    invalid = {**payload, 'trajectory': [{'x': 0, 'y': 0, 't': i * 100} for i in range(6)]}
+    assert client.post('/api/auth/login-captcha/verify', json=invalid).status_code == 400
+    assert client.post('/api/auth/login-captcha/verify', json=payload).status_code == 400
 
 
 def headers(login):
