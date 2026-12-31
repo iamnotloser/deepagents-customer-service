@@ -71,6 +71,20 @@ class Message(Base):
     created_at_ms: Mapped[int] = mapped_column(BigInteger)
 
 
+class ModelCallObservation(Base):
+    """One real model invocation; usage may be absent, and no cost is inferred."""
+    __tablename__ = 'model_call_observations'
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey('tickets.session_id'), index=True)
+    message_id: Mapped[str] = mapped_column(ForeignKey('messages.message_id'), index=True)
+    model_name: Mapped[str] = mapped_column(String(128))
+    started_at_ms: Mapped[int] = mapped_column(BigInteger, index=True)
+    finished_at_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    status: Mapped[str] = mapped_column(String(16))
+    input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    total_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
 class Order(Base):
     __tablename__ = 'demo_orders'
     id: Mapped[str] = mapped_column(String(40), primary_key=True)

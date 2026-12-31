@@ -24,7 +24,7 @@ from app import admin, admin_after_sales, admin_security, agent, attachments, av
 from app.admin_captcha import CaptchaStore
 from app.db import Base, SessionLocal, engine
 from app.main import app
-from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, ChatAttachment, CsatSurvey, InvoiceRequest, Message, Order, OrderActionAudit, SlotFillingProgress, User
+from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, ChatAttachment, CsatSurvey, InvoiceRequest, Message, ModelCallObservation, Order, OrderActionAudit, SlotFillingProgress, User
 from app.security import passwords, user_from_token
 from scripts import bootstrap_admin
 
@@ -2117,3 +2117,95 @@ def test_chat_agent_can_register_invoice_using_trusted_socket_context(client, mo
     assert bot_id and captured['result']['status'] == 'PENDING'
     records = client.get(f'/api/customer/user/orders/{order_id}/invoices', headers=headers(owner)).json()
     assert len(records) == 1 and records[0]['invoiceTitle'] == '聊天申请抬头'
+
+
+def test_model_call_recorder_captures_only_reported_usage_without_content(client):
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, LLMResult
+    from app.model_call_recorder import ModelCallRecorder, reported_usage
+    owner = signup(client, 'model-observation-customer')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    with SessionLocal() as db:
+        db.add(Message(message_id='MSG-model-observation', session_id=session['sessionId'], ticket_id=session['ticketId'],
+                       sender_type='USER', sender_id=owner['userId'], content='private input', created_at_ms=1))
+        db.commit()
+    recorder = ModelCallRecorder(session['sessionId'], 'MSG-model-observation', 'test-model')
+    run = uuid4()
+    recorder.on_chat_model_start({'secret': 'DO-NOT-SAVE'}, [['private input']], run_id=run)
+    recorder.on_llm_start({}, ['private input'], run_id=run)
+    response = LLMResult(generations=[[ChatGeneration(message=AIMessage(content='private output',
+        usage_metadata={'input_tokens': 20, 'output_tokens': 5, 'total_tokens': 25}))]])
+    recorder.on_llm_end(response, run_id=run)
+    recorder.on_llm_error(RuntimeError('secret error'), run_id=run)
+    failed_run = uuid4()
+    recorder.on_llm_start({}, ['secret prompt'], run_id=failed_run)
+    recorder.on_llm_error(RuntimeError('secret error'), run_id=failed_run)
+    with SessionLocal() as db:
+        item = db.get(ModelCallObservation, str(run))
+        assert (item.status, item.input_tokens, item.output_tokens, item.total_tokens) == ('SUCCEEDED', 20, 5, 25)
+        assert item.session_id == session['sessionId'] and item.finished_at_ms is not None
+        failed = db.get(ModelCallObservation, str(failed_run))
+        assert failed.status == 'FAILED' and failed.total_tokens is None
+        assert not hasattr(item, 'prompt') and not hasattr(failed, 'error_message')
+    assert reported_usage(LLMResult(generations=[])) == (None, None, None)
+    incomplete = LLMResult(generations=[[ChatGeneration(message=AIMessage(content='x'))]])
+    assert reported_usage(incomplete) == (None, None, None)
+
+
+def test_agent_invocation_installs_model_callback_for_authenticated_message(client, monkeypatch):
+    from types import SimpleNamespace
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, LLMResult
+    owner = signup(client, 'model-callback-customer')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    monkeypatch.setattr(agent, 'answer', ORIGINAL_AGENT_ANSWER)
+    monkeypatch.setattr(agent, 'settings', SimpleNamespace(model_base_url='https://example.invalid/v1',
+                                                            model='test-model', model_api_key='test-only-key'))
+    monkeypatch.setattr(agent, 'ChatOpenAI', lambda **kwargs: object())
+    run = uuid4()
+    class FakeAgent:
+        async def ainvoke(self, data, config):
+            recorder = config['callbacks'][0]
+            recorder.on_chat_model_start({}, [], run_id=run)
+            recorder.on_llm_end(LLMResult(generations=[[ChatGeneration(message=AIMessage(content='模拟答复'))]]), run_id=run)
+            return {'messages': [SimpleNamespace(type='ai', tool_calls=[], text='模拟答复')]}
+    monkeypatch.setattr(agent, 'create_deep_agent', lambda **kwargs: FakeAgent())
+    user_message, _ = chat_exchange(client, owner, session['sessionId'], 'model-callback-msg', '请问订单情况')
+    with SessionLocal() as db:
+        item = db.get(ModelCallObservation, str(run))
+        assert item.status == 'SUCCEEDED' and item.total_tokens is None
+        assert item.message_id == user_message and item.session_id == session['sessionId']
+
+
+def test_model_recorder_receives_actual_langchain_callback_events(client):
+    from sqlalchemy import select
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langchain_core.messages import AIMessage
+    from app.model_call_recorder import ModelCallRecorder
+    owner = signup(client, 'model-actual-callback')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    with SessionLocal() as db:
+        db.add(Message(message_id='MSG-model-real-callback', session_id=session['sessionId'], ticket_id=session['ticketId'],
+                       sender_type='USER', sender_id=owner['userId'], content='private content', created_at_ms=1))
+        db.commit()
+    fake_model = FakeMessagesListChatModel(responses=[AIMessage(content='private response',
+        usage_metadata={'input_tokens': 8, 'output_tokens': 3, 'total_tokens': 11})])
+    recorder = ModelCallRecorder(session['sessionId'], 'MSG-model-real-callback', 'fake-test-model')
+    asyncio.run(fake_model.ainvoke('private request', config={'callbacks': [recorder]}))
+    with SessionLocal() as db:
+        rows = db.scalars(select(ModelCallObservation)).all()
+        assert len(rows) == 1 and rows[0].status == 'SUCCEEDED'
+        assert (rows[0].input_tokens, rows[0].output_tokens, rows[0].total_tokens) == (8, 3, 11)
+
+
+def test_model_observation_failure_does_not_leak_provider_details(client, monkeypatch, caplog):
+    from app import model_call_recorder
+    def fail_storage():
+        raise SQLAlchemyError('private provider information')
+    monkeypatch.setattr(model_call_recorder, 'SessionLocal', fail_storage)
+    recorder = model_call_recorder.ModelCallRecorder('session', 'message', 'test-model')
+    run = uuid4()
+    recorder.on_chat_model_start({'password': 'secret'}, [['private content']], run_id=run)
+    recorder.on_llm_error(RuntimeError('private error'), run_id=run)
+    assert '模型调用统计暂不可用' in caplog.text
+    assert 'private' not in caplog.text and 'secret' not in caplog.text

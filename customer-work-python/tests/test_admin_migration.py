@@ -23,6 +23,9 @@ def test_admin_migration_upgrade_and_downgrade(tmp_path):
         assert connection.execute("SELECT name FROM sqlite_master WHERE name='after_sales_requests'").fetchone()
         assert 'receiver_addr' in {row[1] for row in connection.execute('PRAGMA table_info(demo_orders)')}
         assert connection.execute("SELECT name FROM sqlite_master WHERE name='order_action_audit'").fetchone()
+        assert connection.execute("SELECT name FROM sqlite_master WHERE name='model_call_observations'").fetchone()
+        call_columns = {row[1] for row in connection.execute('PRAGMA table_info(model_call_observations)')}
+        assert {'session_id', 'message_id', 'status', 'input_tokens', 'output_tokens', 'total_tokens'} <= call_columns
         assert connection.execute("SELECT name FROM sqlite_master WHERE name='invoice_requests'").fetchone()
         assert 'customer_request_key' in {row[1] for row in connection.execute('PRAGMA table_info(invoice_requests)')}
         invoice_indexes = {row[1]: row[2] for row in connection.execute('PRAGMA index_list(invoice_requests)')}

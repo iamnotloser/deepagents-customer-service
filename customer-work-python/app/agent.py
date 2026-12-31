@@ -10,6 +10,7 @@ from .agent_tools import customer_application_tools, customer_progress_tool
 from .config import settings
 from .db import SessionLocal
 from .memory import memory_store
+from .model_call_recorder import ModelCallRecorder
 from .models import Knowledge, MemoryConsent, Order
 from .presentation import order_view
 
@@ -60,7 +61,10 @@ async def answer(user_id: str, history: list[dict], session_id: str = '', messag
                        '仅在用户明确要求时登记退换货或发票申请，申请不等于已批准、开票或发送。'
                        '不要声称能执行退款。用户需要人工时提示使用页面中的转人工按钮。'),
     )
-    result = await agent.ainvoke({'messages': history}, config={'recursion_limit': 20})
+    config = {'recursion_limit': 20}
+    if session_id and message_id and user_token:
+        config['callbacks'] = [ModelCallRecorder(session_id, message_id, settings.model)]
+    result = await agent.ainvoke({'messages': history}, config=config)
     final = result['messages'][-1]
     if getattr(final, 'type', '') != 'ai' or getattr(final, 'tool_calls', None):
         raise RuntimeError('模型未产生可展示的最终回复')
