@@ -47,6 +47,7 @@ class AgentInput(BaseModel):
     topP: float | None = Field(default=None, ge=0, le=1)
     maxTokens: int | None = Field(default=None, ge=1, le=131072)
     skillIds: list[int] = Field(default_factory=list, max_length=8)
+    systemToolIds: list[int] = Field(default_factory=list, max_length=2)
     mcpIds: list[int] = Field(default_factory=list, max_length=8)
     maxIters: int = Field(default=20, ge=2, le=100)
     status: int = Field(default=0, ge=0, le=1)
@@ -137,6 +138,8 @@ def agent_json(row, selected, model):
         'skillIds': [binding['id'] for binding in json.loads(row.skill_bindings_json)],
         'skillVersionIds': [binding['versionId'] for binding in json.loads(row.skill_bindings_json)],
         'skillBindings': json.loads(row.skill_bindings_json),
+        'systemToolIds': [binding['id'] for binding in json.loads(row.system_tool_bindings_json)],
+        'systemToolBindings': json.loads(row.system_tool_bindings_json),
         'isDefault': bool(selected and selected.default_agent_id == row.id), 'updatedAtMs': row.updated_at_ms}
 
 
@@ -388,6 +391,7 @@ def capture_mcp_bindings(db, identities):
 
 def agent_values(db, data):
     from .skill_runtime import capture_bindings
+    from .system_tool_runtime import capture_bindings as capture_system_tools
     name, prompt = text(data.agentName), text(data.systemPrompt)
     if not name or len(prompt.encode('utf-8')) > 48000:
         raise HTTPException(400, '请填写名称，提示词最多 48000 字节')
@@ -398,7 +402,8 @@ def agent_values(db, data):
         'system_prompt': prompt, 'temperature': data.temperature, 'top_p': data.topP,
         'max_tokens': data.maxTokens, 'recursion_limit': data.maxIters, 'enabled': bool(data.status),
         'mcp_bindings_json': capture_mcp_bindings(db, data.mcpIds),
-        'skill_bindings_json': capture_bindings(db, data.skillIds)}
+        'skill_bindings_json': capture_bindings(db, data.skillIds),
+        'system_tool_bindings_json': capture_system_tools(db, data.systemToolIds)}
 
 
 @router.post('/agent')

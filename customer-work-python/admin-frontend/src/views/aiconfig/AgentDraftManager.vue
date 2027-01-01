@@ -2,7 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import { request } from '@/api/request'
-import { emptyRuntimeForm, runtimeEditForm, runtimePayload, type RuntimeItem, type SkillOption } from '@/api/runtimeConfig'
+import { emptyRuntimeForm, runtimeEditForm, runtimePayload, type RuntimeItem, type SkillOption, type SystemToolOption } from '@/api/runtimeConfig'
 import { useAuthStore } from '@/store/auth'
 import { useAuthSubmissionScope } from '@/composables/useAuthSubmissionScope'
 
@@ -23,6 +23,7 @@ const target = ref<number | null>(null)
 const baseRevision = ref<number | null>(null)
 const models = ref<RuntimeItem[]>([])
 const skills = ref<SkillOption[]>([])
+const systemTools = ref<SystemToolOption[]>([])
 const mcps = ref<McpOption[]>([])
 const optionsError = ref('')
 const saved = ref('')
@@ -47,13 +48,14 @@ async function loadOptions() {
   const current = editorScope()
   optionsError.value = ''
   try {
-    const [modelOptions, mcpOptions, skillOptions] = await Promise.all([
+    const [modelOptions, mcpOptions, skillOptions, toolOptions] = await Promise.all([
       request<RuntimeItem[]>({ url: '/aiconfig/model-options', method: 'get' }),
       request<McpOption[]>({ url: '/aiconfig/mcp-options', method: 'get' }),
       request<SkillOption[]>({ url: '/aiconfig/skill-options', method: 'get' }),
+      request<SystemToolOption[]>({ url: '/aiconfig/system-tool-options', method: 'get' }),
     ])
-    if (current()) { models.value = modelOptions; mcps.value = mcpOptions; skills.value = skillOptions }
-  } catch { if (current()) optionsError.value = '模型、MCP 或 Skill 选项加载失败，请重试' }
+    if (current()) { models.value = modelOptions; mcps.value = mcpOptions; skills.value = skillOptions; systemTools.value = toolOptions }
+  } catch { if (current()) optionsError.value = '模型或工具选项加载失败，请重试' }
 }
 function begin(source?: RuntimeItem, draft?: Draft) {
   editorEpoch++
@@ -131,6 +133,7 @@ watch(listVisible, value => { if (!value) { listEpoch++; listBusy.value = listLo
 watch([() => auth.token, () => auth.loginGeneration, () => auth.permissions.join('\0')], () => {
   editorEpoch++; listEpoch++; visible.value = listVisible.value = busy.value = false
   Object.assign(form, emptyRuntimeForm()); drafts.value = []; models.value = []; mcps.value = []; skills.value = []
+  systemTools.value = []
 })
 </script>
 
@@ -148,6 +151,8 @@ watch([() => auth.token, () => auth.loginGeneration, () => auth.permissions.join
       <el-form-item label="绑定模型" prop="modelId" :rules="[{ required: true, message: '发布前请选择模型' }]"><el-select v-model="form.modelId" filterable><el-option v-for="model in models" :key="model.id" :value="model.id" :label="model.modelName" :disabled="!model.status" /></el-select></el-form-item>
       <el-form-item label="MCP 工具绑定"><el-select v-model="form.mcpIds" multiple filterable clearable placeholder="可选，先在 MCP 工具管理中采集并批准"><el-option v-for="mcp in mcps" :key="mcp.id" :value="mcp.id" :label="`${mcp.mcpName}（${mcp.approvedTools.length} 个只读工具）`" :disabled="!mcp.status || !mcp.approvedTools.length" /></el-select></el-form-item>
       <el-form-item label="Skill 绑定"><el-select v-model="form.skillIds" multiple filterable clearable :multiple-limit="8" placeholder="发布时固定当前版本"><el-option v-for="skill in skills" :key="skill.id" :value="skill.id" :label="`${skill.skillName} · ${skill.skillCode} v${skill.versionNo}`" :disabled="!skill.status || !skill.currentVersionId" /></el-select></el-form-item>
+      <el-form-item label="系统工具绑定"><el-select v-model="form.systemToolIds" multiple clearable :multiple-limit="2" placeholder="可选，发布后生效"><el-option v-for="group in systemTools" :key="group.id" :value="group.id" :label="`${group.toolName}（${group.operationCount} 项${group.enabled ? '' : '，已停用'}）`" :disabled="!group.operationCount" /></el-select></el-form-item>
+      <p>HTTP 工具含远端写操作；本地工具的令牌、密钥等输入会进入模型上下文。请按实际需要绑定。</p>
       <el-form-item label="补充系统指令"><el-input v-model="form.systemPrompt" type="textarea" :rows="5" maxlength="12000" /></el-form-item>
       <div class="parameters"><el-form-item label="Temperature（可留空）"><el-input-number v-model="form.temperature" :min="0" :max="2" :step="0.1" /></el-form-item>
         <el-form-item label="Top P（可留空）"><el-input-number v-model="form.topP" :min="0" :max="1" :step="0.1" /></el-form-item>

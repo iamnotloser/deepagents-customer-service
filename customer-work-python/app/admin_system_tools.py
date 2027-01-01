@@ -10,6 +10,7 @@ from .admin import require_permission, result
 from .customer import now_ms
 from .db import get_db
 from .models import AdminAccount, SystemTool
+from .admin_runtime import lock_config
 
 router = APIRouter(prefix='/api/system-tool')
 can_view = require_permission('system-tool:view', '没有系统工具查看权限')
@@ -68,7 +69,10 @@ def get_tool(tool_id: int, _account: AdminAccount = Depends(can_view), db: Sessi
 @router.put('/{tool_id}')
 def update_tool(tool_id: int, data: SystemToolInput,
                 _account: AdminAccount = Depends(can_edit), db: Session = Depends(get_db)):
-    item = require_tool(db, tool_id)
+    lock_config(db, _account, 'system-tool:edit')
+    item = db.scalar(select(SystemTool).where(SystemTool.id == tool_id).with_for_update().execution_options(populate_existing=True))
+    if item is None:
+        raise HTTPException(404, '系统工具不存在')
     tool_name = (data.toolName or '').strip()
     if not tool_name:
         raise HTTPException(400, 'toolName 不能为空')
@@ -80,6 +84,8 @@ def update_tool(tool_id: int, data: SystemToolInput,
         raise HTTPException(400, 'description 不能超过 4000 个字符')
     if len(remark) > 1000:
         raise HTTPException(400, 'remark 不能超过 1000 个字符')
+    if data.enabled not in (None,0,1):
+        raise HTTPException(400, 'enabled 仅支持 0 或 1')
     item.tool_name = tool_name
     item.description = description
     item.enabled = True if data.enabled is None else data.enabled == 1

@@ -19,6 +19,7 @@ class Settings:
         str(Path(__file__).resolve().parent.parent / '.secrets' / 'model-config.key'))
     model_allow_private_network: bool = os.getenv('MODEL_ALLOW_PRIVATE_NETWORK', '').lower() in ('1', 'true', 'yes')
     mcp_allow_private_network: bool = os.getenv('MCP_ALLOW_PRIVATE_NETWORK', '').lower() in ('1', 'true', 'yes')
+    system_tool_http_allowed_hosts: str = os.getenv('SYSTEM_TOOL_HTTP_ALLOWED_HOSTS', '')
     ai_mode: str = os.getenv('AI_MODE', 'openai-compatible')
     support_token: str = os.getenv('SUPPORT_TOKEN', '')
     agent_ws_url: str = os.getenv('AGENT_WS_URL', 'ws://127.0.0.1:18100/ws/agent')

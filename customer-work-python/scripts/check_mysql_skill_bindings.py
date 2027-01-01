@@ -87,6 +87,9 @@ try:
         # Rejected downgrade must leave head schema and reference rows intact (MySQL DDL is non-transactional).
         failed = migrate('downgrade', 'c8e4f1a7d932', expected=1)
         assert 'Cannot narrow Skill binary columns' in failed.stderr
+        # A newer migration can already have been reversed before the LONGBLOB guard fails.
+        # Restore those newer schema steps before exercising the current application models.
+        migrate('upgrade', 'head')
         assert ok(client.get(f"/api/aiconfig/agent/{configured['id']}", headers=auth))['skillVersionIds'] == receipt['configuration']['skillVersionIds']
         # Race different administrator identities so serialization is tested beyond the same admin row lock.
         race_data = {**data, 'skillCode':'race-skill', 'files':[]}

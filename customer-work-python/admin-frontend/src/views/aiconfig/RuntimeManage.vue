@@ -8,7 +8,7 @@ import { useAuthSubmissionScope } from '@/composables/useAuthSubmissionScope'
 import { useAuthStore } from '@/store/auth'
 import { request } from '@/api/request'
 import { emptyRuntimeForm, getSelection, pageRuntime, runtimeEditForm, runtimePayload,
-  type ConfigEvent, type SkillOption, type RuntimeForm, type RuntimeItem, type RuntimeKind, type Selection } from '@/api/runtimeConfig'
+  type ConfigEvent, type SkillOption, type SystemToolOption, type RuntimeForm, type RuntimeItem, type RuntimeKind, type Selection } from '@/api/runtimeConfig'
 import type { PageQuery } from '@/types/api'
 
 const props = defineProps<{ kind: RuntimeKind }>()
@@ -22,6 +22,7 @@ const selectionError = ref('')
 const modelOptions = ref<RuntimeItem[]>([])
 const mcpOptions = ref<{ id: number; mcpName: string; status: number; approvedTools: string[] }[]>([])
 const skillOptions = ref<SkillOption[]>([])
+const systemToolOptions = ref<SystemToolOption[]>([])
 const draftSource = ref<RuntimeItem>()
 const draftOpenSeq = ref(0)
 const publications = ref<{ id: number; publishedRevision: number; configuration: unknown; publishedAtMs: number }[]>([])
@@ -55,11 +56,12 @@ async function loadContext() {
   catch { if (isCurrent()) selectionError.value = '运行配置加载失败，请刷新重试' }
   if (!isModel.value) {
     try {
-      const [options, mcps, skills] = await Promise.all([request<RuntimeItem[]>({ url: '/aiconfig/model-options', method: 'get' }),
+      const [options, mcps, skills, systemTools] = await Promise.all([request<RuntimeItem[]>({ url: '/aiconfig/model-options', method: 'get' }),
         request<typeof mcpOptions.value>({ url: '/aiconfig/mcp-options', method: 'get' }),
-        request<SkillOption[]>({ url: '/aiconfig/skill-options', method: 'get' })])
-      if (isCurrent()) { modelOptions.value = options; mcpOptions.value = mcps; skillOptions.value = skills; optionsError.value = '' }
-    } catch { if (isCurrent()) optionsError.value = '模型选项加载失败，请刷新重试' }
+        request<SkillOption[]>({ url: '/aiconfig/skill-options', method: 'get' }),
+        request<SystemToolOption[]>({ url: '/aiconfig/system-tool-options', method: 'get' })])
+      if (isCurrent()) { modelOptions.value = options; mcpOptions.value = mcps; skillOptions.value = skills; systemToolOptions.value = systemTools; optionsError.value = '' }
+    } catch { if (isCurrent()) optionsError.value = '模型或工具选项加载失败，请刷新重试' }
   }
 }
 async function refresh() { await Promise.all([loadList(), loadContext()]) }
@@ -113,6 +115,7 @@ watch(dialogVisible, (open) => { if (!open) form.apiKey = '' })
 watch([() => auth.token, () => auth.loginGeneration, () => auth.permissions.join('\0')], () => {
   form.apiKey = ''; eventsVisible.value = false; events.value = []; selection.value = undefined
   modelOptions.value = []; mcpOptions.value = []; skillOptions.value = []; publications.value = []; publicationsVisible.value = false; actionMessage.value = ''; actionBusy.value = false
+  systemToolOptions.value = []
 })
 onMounted(refresh)
 </script>
@@ -147,6 +150,7 @@ onMounted(refresh)
         <el-table-column :prop="isModel ? 'model' : 'modelName'" :label="isModel ? '接口模型名' : '绑定模型'" min-width="140" />
         <el-table-column v-if="isModel" prop="baseUrl" label="API 地址" min-width="190" show-overflow-tooltip />
         <el-table-column v-if="!isModel" label="固定 Skill 版本" min-width="180"><template #default="{ row }: { row: RuntimeItem }"><span v-if="!row.skillBindings?.length">未绑定</span><el-tag v-for="skill in row.skillBindings" :key="skill.id">{{ skill.skillCode }} v{{ skill.versionNo }}</el-tag></template></el-table-column>
+        <el-table-column v-if="!isModel" label="系统工具绑定" min-width="180"><template #default="{ row }: { row: RuntimeItem }"><span v-if="!row.systemToolBindings?.length">未绑定</span><el-tag v-for="group in row.systemToolBindings" :key="group.id">{{ group.toolName }}</el-tag></template></el-table-column>
         <el-table-column v-if="isModel" label="密钥来源" min-width="110"><template #default="{ row }">{{ row.credentialSource === 'ENV' ? '环境变量' : '加密存储' }}</template></el-table-column>
         <el-table-column label="状态" width="110"><template #default="{ row }"><el-tag :type="row.status ? 'success' : 'info'">{{ row.status ? '启用' : '停用' }}</el-tag><el-tag v-if="row.isDefault">默认</el-tag></template></el-table-column>
         <el-table-column v-if="isModel" label="连接测试" min-width="135"><template #default="{ row }">{{ row.testStatus === 'PASS' ? '通过' : row.testStatus === 'FAIL' ? '失败' : '未测试' }}<span v-if="row.latencyMs != null"> · {{ row.latencyMs }}ms</span></template></el-table-column>
@@ -178,6 +182,8 @@ onMounted(refresh)
           <el-form-item label="MCP 工具绑定"><el-select v-model="form.mcpIds" multiple filterable clearable placeholder="先采集并批准 MCP 工具"><el-option v-for="mcp in mcpOptions" :key="mcp.id" :value="mcp.id" :label="`${mcp.mcpName}（${mcp.approvedTools.length} 个只读工具）`" :disabled="!mcp.status || !mcp.approvedTools.length" /></el-select></el-form-item>
           <el-form-item label="Skill 绑定"><el-select v-model="form.skillIds" multiple filterable clearable :multiple-limit="8" placeholder="保存时固定当前版本"><el-option v-for="skill in skillOptions" :key="skill.id" :value="skill.id" :label="`${skill.skillName} · ${skill.skillCode} v${skill.versionNo}`" :disabled="!skill.status || !skill.currentVersionId" /></el-select></el-form-item>
           <el-form-item label="补充系统指令"><el-input v-model="form.systemPrompt" type="textarea" :rows="5" maxlength="12000" show-word-limit placeholder="补充客服口吻、业务说明等；基础客服事实约束和工具权限仍会保留" /></el-form-item>
+          <el-form-item label="系统工具绑定"><el-select v-model="form.systemToolIds" multiple clearable :multiple-limit="2" placeholder="可选，按需要授予工具能力"><el-option v-for="group in systemToolOptions" :key="group.id" :value="group.id" :label="`${group.toolName}（${group.operationCount} 项${group.enabled ? '' : '，已停用'}）`" :disabled="!group.operationCount" /></el-select></el-form-item>
+          <p class="hint">HTTP 工具包含远端写操作；本地工具的令牌、密钥等输入会进入模型上下文。请按实际需要绑定，停用后不能执行。</p>
           <div class="parameters">
             <el-form-item label="Temperature（可留空）"><el-input-number v-model="form.temperature" :min="0" :max="2" :step="0.1" /></el-form-item>
             <el-form-item label="Top P（可留空）"><el-input-number v-model="form.topP" :min="0" :max="1" :step="0.1" /></el-form-item>

@@ -4,6 +4,16 @@ import { emptyRuntimeForm, runtimeEditForm, runtimePayload } from './runtimeConf
 vi.mock('./request', () => ({ request: vi.fn() }))
 
 describe('runtime form boundaries', () => {
+  it('isolates system tool bindings from records and later form changes', () => {
+    const row = { id: 4, revision: 1, status: 1, isDefault: false, updatedAtMs: 0, systemToolIds: [1] }
+    const form = runtimeEditForm(row)
+    form.systemToolIds.push(2)
+    expect(row.systemToolIds).toEqual([1])
+    const payload = runtimePayload('agent', form)
+    form.systemToolIds.splice(0)
+    expect(payload.systemToolIds).toEqual([1, 2])
+    expect(runtimePayload('model', form)).not.toHaveProperty('systemToolIds')
+  })
   it('never repopulates a masked key and does not send unrelated agent fields', () => {
     const form = runtimeEditForm({ id: 1, revision: 3, status: 1, isDefault: true, updatedAtMs: 0,
       modelName: 'My API', model: 'chat', deploymentCode: 'main', baseUrl: 'https://api.example/v1', apiKeyMasked: 'configured' })

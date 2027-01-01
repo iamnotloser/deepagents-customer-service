@@ -6,10 +6,14 @@ import { useCrudPage } from '@/composables/useCrudPage'
 import { useRowMutation } from '@/composables/useRowMutation'
 import { useAuthStore } from '@/store/auth'
 import CrudLoadState from '@/components/CrudLoadState.vue'
+import SystemToolCallLog from './SystemToolCallLog.vue'
 import type { PageQuery, SystemToolSaveRequest, SystemToolVO } from '@/types/api'
 
 const formRef = ref<FormInstance>()
 const auth = useAuthStore()
+const callSource = ref<SystemToolVO>()
+const callOpenSeq = ref(0)
+function showCalls(row: SystemToolVO) { callSource.value = row; callOpenSeq.value++ }
 const { isPending: isToggling, run: toggleRow } = useRowMutation('system-tool:edit')
 
 // 系统工具只有"编辑"能力（无新建/删除），只接 page/update 半套
@@ -44,6 +48,7 @@ onMounted(loadList)
 
 <template>
   <div class="page">
+    <SystemToolCallLog v-if="auth.hasPermission('python-runtime-config:view')" :source="callSource" :open-seq="callOpenSeq" />
     <CrudLoadState :error="loadError" :has-stale-data="list.length > 0" :loading="loading" @retry="loadList" />
     <el-card>
       <div class="toolbar">
@@ -71,9 +76,10 @@ onMounted(loadList)
           </template>
         </el-table-column>
         <el-table-column prop="updateTime" label="更新时间" width="180" />
-        <el-table-column v-if="auth.hasPermission('system-tool:edit')" label="操作" width="120" fixed="right">
+        <el-table-column v-if="auth.hasPermission('system-tool:edit') || auth.hasPermission('python-runtime-config:view')" label="操作" width="180" fixed="right">
           <template #default="{ row }">
             <el-button v-permission="'system-tool:edit'" link type="primary" :disabled="isToggling(row.id)" @click="openEdit(row)">编辑</el-button>
+            <el-button v-if="auth.hasPermission('python-runtime-config:view') && auth.hasPermission('system-tool:view')" link @click="showCalls(row)">调用记录</el-button>
           </template>
         </el-table-column>
       </el-table>

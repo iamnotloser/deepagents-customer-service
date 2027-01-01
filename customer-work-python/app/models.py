@@ -41,6 +41,7 @@ class AgentDefinition(Base):
     revision: Mapped[int] = mapped_column(Integer, default=1)
     mcp_bindings_json: Mapped[str] = mapped_column(Text, default='[]')
     skill_bindings_json: Mapped[str] = mapped_column(Text, default='[]')
+    system_tool_bindings_json: Mapped[str] = mapped_column(Text, default='[]')
     created_at_ms: Mapped[int] = mapped_column(BigInteger)
     updated_at_ms: Mapped[int] = mapped_column(BigInteger)
 
@@ -596,6 +597,22 @@ class AgentSkillBinding(Base):
     agent_id: Mapped[int] = mapped_column(ForeignKey('agent_definitions.id'), primary_key=True)
     skill_id: Mapped[int] = mapped_column(ForeignKey('skills.id'), primary_key=True, index=True)
     skill_version_id: Mapped[int] = mapped_column(ForeignKey('skill_versions.id'), index=True)
+
+
+class SystemToolCall(Base):
+    __tablename__ = 'system_tool_calls'
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    system_tool_id: Mapped[int] = mapped_column(Integer, index=True)
+    agent_id: Mapped[int] = mapped_column(Integer)
+    agent_revision: Mapped[int] = mapped_column(Integer)
+    user_id: Mapped[str] = mapped_column(String(40))
+    session_id: Mapped[str] = mapped_column(String(40))
+    message_id: Mapped[str] = mapped_column(String(40), index=True)
+    tool_name: Mapped[str] = mapped_column(String(80))
+    status: Mapped[str] = mapped_column(String(20))
+    error_code: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    started_at_ms: Mapped[int] = mapped_column(BigInteger, index=True)
+    finished_at_ms: Mapped[int] = mapped_column(BigInteger)
 
 
 class SystemTool(Base):

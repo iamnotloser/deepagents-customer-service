@@ -12,6 +12,7 @@ sys.path.insert(0, str(project))
 port = int(os.environ['TEST_ADMIN_PORT'])
 os.environ['DATABASE_URL'] = 'sqlite:///' + Path(os.environ['TEST_ADMIN_DB']).as_posix()
 os.environ['MCP_ALLOW_PRIVATE_NETWORK'] = 'true'
+os.environ['SYSTEM_TOOL_HTTP_ALLOWED_HOSTS'] = '127.0.0.1'
 os.environ['JWT_SECRET'] = 'isolated-browser-test-secret-at-least-32-bytes'
 os.environ['MODEL_CONFIG_ENCRYPTION_KEY'] = base64.urlsafe_b64encode(os.urandom(32)).decode()
 os.environ['AGENT_WS_URL'] = f'ws://127.0.0.1:{port}/ws/agent'
@@ -28,6 +29,8 @@ from app.skill_runtime import prepare_files
 from deepagents.backends.utils import file_data_to_string
 from app.db import Base, SessionLocal, engine
 from app.main import app
+from app import system_tool_runtime
+from app.models import SystemTool
 from app.faq_recall import search_faq
 from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, Complaint, CsatSurvey, InvoiceRequest, Message, ModelCallObservation, Order, PromptVersionRecord, RateLimitRule, SemanticCacheEntry, SensitiveWord, SensitiveWordHitLog, SubjectQuotaHit, SubjectQuotaLevel, Ticket, User
 from app.agent import SYSTEM_PROMPT
@@ -39,6 +42,8 @@ original_randbelow = admin_captcha.secrets.randbelow
 admin_captcha.secrets.randbelow = lambda n: 50 if n == 193 else 10 if n == 61 else original_randbelow(n)
 Base.metadata.create_all(engine)
 with SessionLocal() as db:
+    db.add_all([SystemTool(id=i,tool_code=code,tool_name=name,enabled=True,created_at_ms=1,updated_at_ms=1)
+                for i,code,name in [(1,'httpclient','HTTP请求工具'),(2,'devtoolbox','开发者工具箱')]])
     db.add(AdminAccount(id='ADM-test', username='test-admin', password_hash=passwords.hash('test-admin-password'),
                         nickname='测试坐席', role='ADMIN', enabled=True, session_epoch=0))
     db.add(User(id='U-test', username='test-customer', password_hash=passwords.hash('test-customer-password'),
@@ -133,7 +138,8 @@ admin_runtime.probe = lambda *_args: True
 def test_runtime():
     selected = resolve(settings, SYSTEM_PROMPT)
     return {'model': selected.model, 'prompt': selected.system_prompt, 'temperature': selected.temperature,
-            'maxTokens': selected.max_tokens, 'recursionLimit': selected.recursion_limit, 'mcpCount': len(selected.mcp_bindings), 'skillBindings': list(selected.skill_bindings)}
+            'maxTokens': selected.max_tokens, 'recursionLimit': selected.recursion_limit, 'mcpCount': len(selected.mcp_bindings), 'skillBindings': list(selected.skill_bindings),
+            'systemToolBindings':list(selected.system_tool_bindings)}
 
 mcp_server = FastMCP('isolated-customer-tools', stateless_http=True, json_response=True, streamable_http_path='/')
 
@@ -177,4 +183,27 @@ async def test_mcp_execute(request: Request):
     tools = mcp_runtime.build_tools(runtime.mcp_bindings, user_id, 'S-test', token)
     return {'content': await tools[0].ainvoke({'orderId': body['orderId']})}
 
-uvicorn.run(app, host='127.0.0.1', port=port, log_level='warning')
+@app.get('/__test/http-echo')
+def test_http_echo(request: Request):
+    assert 'authorization' not in request.headers
+    return {'message':'isolated-http-success'}
+
+@app.post('/__test/system-tool-execute')
+async def test_system_tool_execute(request: Request):
+    token=request.headers.get('authorization','').removeprefix('Bearer ').strip()
+    with SessionLocal() as db:
+        user_id=user_from_token(db,token).id
+    body=await request.json()
+    runtime=resolve(settings,SYSTEM_PROMPT)
+    tools={tool.name:tool for tool in system_tool_runtime.build_tools(runtime,user_id,'S-call','MSG-call-question',token)}
+    if body['operation'] not in tools:
+        return {'error':'工具未开放'}
+    return {'content':await tools[body['operation']].ainvoke(body['arguments'])}
+
+@app.post('/__test/shutdown')
+def stop_test_server():
+    server.should_exit=True
+    return {'stopping':True}
+
+server=uvicorn.Server(uvicorn.Config(app,host='127.0.0.1',port=port,log_level='warning',timeout_graceful_shutdown=3))
+server.run()
