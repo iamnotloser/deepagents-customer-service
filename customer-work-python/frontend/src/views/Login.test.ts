@@ -2,14 +2,17 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import LoginView from './Login.vue'
+import RegisterView from './Register.vue'
+import { clearRegistrationCredentials } from '@/utils/registrationCredentials'
 
-const { applyLoginMock, loginMock, replaceMock } = vi.hoisted(() => ({
+const { applyLoginMock, loginMock, registerMock, replaceMock } = vi.hoisted(() => ({
   applyLoginMock: vi.fn(),
   loginMock: vi.fn(),
+  registerMock: vi.fn(),
   replaceMock: vi.fn(),
 }))
 
-vi.mock('@/api/auth', () => ({ login: loginMock }))
+vi.mock('@/api/auth', () => ({ login: loginMock, register: registerMock }))
 vi.mock('@/store/auth', () => ({ useAuthStore: () => ({ applyLogin: applyLoginMock }) }))
 vi.mock('vue-router', () => ({
   useRouter: () => ({ currentRoute: { value: { query: {} } }, replace: replaceMock }),
@@ -49,9 +52,36 @@ function storedValues(): string[] {
 describe('Login credential persistence', () => {
   beforeEach(() => {
     localStorage.clear()
+    sessionStorage.clear()
+    clearRegistrationCredentials()
     applyLoginMock.mockReset()
     loginMock.mockReset()
+    registerMock.mockReset()
     replaceMock.mockReset()
+  })
+
+  it('注册成功后一次性回填新账号，不保存密码', async () => {
+    localStorage.setItem('cw-remembered-username', 'OldUser')
+    registerMock.mockResolvedValue({ userId: 'user-1' })
+    const registration = mount(RegisterView, { global: globalOptions })
+    await registration.get('input[name="username"]').setValue('NewUser')
+    await registration.get('input[name="password"]').setValue('secret-123')
+    await registration.get('input[name="nickname"]').setValue('新用户')
+    await registration.get('input[name="phone"]').setValue('12345678900')
+    await registration.get('form').trigger('submit')
+    await flushPromises()
+    expect(replaceMock).toHaveBeenCalledWith('/login')
+    const login = mount(LoginView, { global: globalOptions })
+    await flushPromises()
+    expect(login.get('input[name="username"]').element).toHaveProperty('value', 'NewUser')
+    expect(login.get('input[name="password"]').element).toHaveProperty('value', 'secret-123')
+    expect(JSON.stringify(localStorage)).not.toContain('secret-123')
+    expect(JSON.stringify(sessionStorage)).not.toContain('secret-123')
+    login.unmount()
+    const nextLogin = mount(LoginView, { global: globalOptions })
+    await flushPromises()
+    expect(nextLogin.get('input[name="username"]').element).toHaveProperty('value', 'OldUser')
+    expect(nextLogin.get('input[name="password"]').element).toHaveProperty('value', '')
   })
 
   it('迁移旧凭据时只保留用户名并立即删除旧密码记录', async () => {

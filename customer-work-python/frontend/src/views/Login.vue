@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { showToast } from 'vant'
 import { login } from '@/api/auth'
 import { useAuthStore } from '@/store/auth'
+import { takeRegistrationCredentials } from '@/utils/registrationCredentials'
 
 const REMEMBERED_USERNAME_KEY = 'cw-remembered-username'
 /** 旧版本曾把密码做 Base64 后写入 localStorage；Base64 不具备保密性，仅用于一次性迁移用户名后立即删除。 */
@@ -35,6 +36,12 @@ onMounted(() => {
   const legacyCredential = localStorage.getItem(LEGACY_CREDENTIAL_KEY)
   // 无论是否已有新格式用户名，都先删除旧值，避免升级后旧密码因提前 return 继续驻留。
   localStorage.removeItem(LEGACY_CREDENTIAL_KEY)
+  const registeredCredentials = takeRegistrationCredentials()
+  if (registeredCredentials) {
+    username.value = registeredCredentials.username
+    password.value = registeredCredentials.password
+    return
+  }
   const rememberedUsername = localStorage.getItem(REMEMBERED_USERNAME_KEY)
   if (rememberedUsername) {
     username.value = rememberedUsername

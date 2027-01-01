@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { showToast } from 'vant'
 import { register } from '@/api/auth'
+import { clearRegistrationCredentials, setRegistrationCredentials } from '@/utils/registrationCredentials'
 
 const router = useRouter()
 
@@ -15,9 +16,17 @@ const submitting = ref(false)
 async function onSubmit() {
   submitting.value = true
   try {
-    await register({ username: username.value, password: password.value, nickname: nickname.value, phone: phone.value })
+    const credentials = { username: username.value, password: password.value }
+    await register({ ...credentials, nickname: nickname.value, phone: phone.value })
+    setRegistrationCredentials(credentials)
     showToast('注册成功，请登录')
-    router.replace('/login')
+    try {
+      const failure = await router.replace('/login')
+      if (failure) clearRegistrationCredentials()
+    } catch (error) {
+      clearRegistrationCredentials()
+      throw error
+    }
   } finally {
     submitting.value = false
   }
