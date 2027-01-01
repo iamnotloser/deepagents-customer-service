@@ -15,6 +15,7 @@ class User(Base):
     nickname: Mapped[str] = mapped_column(String(80))
     phone: Mapped[str] = mapped_column(String(32), default='')
     avatar_url: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    level_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     session_epoch: Mapped[int] = mapped_column(Integer, default=0)
 
 
@@ -27,6 +28,7 @@ class AdminAccount(Base):
     nickname: Mapped[str] = mapped_column(String(80))
     role: Mapped[str] = mapped_column(String(32))
     enabled: Mapped[bool] = mapped_column(default=True)
+    level_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     session_epoch: Mapped[int] = mapped_column(Integer, default=0)
 
 
@@ -343,6 +345,39 @@ class RateLimitRule(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at_ms: Mapped[int] = mapped_column(BigInteger)
     updated_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class SubjectQuotaLevel(Base):
+    """主体配额等级：滚动窗口内的 token 与请求次数上限。"""
+    __tablename__ = 'subject_quota_levels'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    level_code: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    level_name: Mapped[str] = mapped_column(String(128))
+    subject_type: Mapped[str] = mapped_column(String(32), default='USER')
+    window_seconds: Mapped[int] = mapped_column(Integer, default=1800)
+    token_limit: Mapped[int] = mapped_column(BigInteger, default=0)
+    request_limit: Mapped[int] = mapped_column(Integer, default=0)
+    exceed_action: Mapped[str] = mapped_column(String(16), default='BLOCK')
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    remark: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+    updated_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class SubjectQuotaHit(Base):
+    """超限命中流水：只在触顶时写入，正常流量不产生数据。"""
+    __tablename__ = 'subject_quota_hits'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    subject_type: Mapped[str] = mapped_column(String(32))
+    subject_id: Mapped[str] = mapped_column(String(128))
+    level_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    limit_kind: Mapped[str] = mapped_column(String(16))
+    used: Mapped[int] = mapped_column(BigInteger, default=0)
+    limit_value: Mapped[int] = mapped_column(BigInteger, default=0)
+    window_seconds: Mapped[int] = mapped_column(Integer, default=0)
+    action: Mapped[str] = mapped_column(String(16), default='BLOCK')
+    resource: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger, index=True)
 
 
 class PromptVersionRecord(Base):

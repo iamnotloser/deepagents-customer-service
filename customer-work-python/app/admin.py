@@ -206,7 +206,7 @@ def menu_routes(account: AdminAccount = Depends(current_admin)):
                        'iconType': 'library', 'permCode': 'local-faq', 'sort': 3, 'agentCode': None,
                        'capabilities': None, 'dynamic': False, 'children': children})
     if any(permission in permissions for permission in ('sensitive-word:view', 'sensitive-hit-log:view',
-                                                        'rate-limit-rule:view')):
+                                                        'rate-limit-rule:view', 'subject-quota:view')):
         children = []
         if 'sensitive-word:view' in permissions:
             children.append({'id': 161, 'name': '敏感词库', 'path': '/contentguard/sensitive-word',
@@ -219,6 +219,10 @@ def menu_routes(account: AdminAccount = Depends(current_admin)):
         if 'rate-limit-rule:view' in permissions:
             children.append({'id': 163, 'name': '限流规则', 'path': '/contentguard/rate-limit',
                              'icon': 'Timer', 'iconType': 'library', 'permCode': 'rate-limit-rule', 'sort': 3,
+                             'agentCode': None, 'capabilities': None, 'dynamic': False, 'children': []})
+        if 'subject-quota:view' in permissions:
+            children.append({'id': 164, 'name': '主体配额', 'path': '/contentguard/subject-quota',
+                             'icon': 'Stopwatch', 'iconType': 'library', 'permCode': 'subject-quota', 'sort': 4,
                              'agentCode': None, 'capabilities': None, 'dynamic': False, 'children': []})
         groups.append({'id': 160, 'name': '内容风控', 'path': None, 'icon': 'Warning',
                        'iconType': 'library', 'permCode': 'contentguard', 'sort': 4, 'agentCode': None,

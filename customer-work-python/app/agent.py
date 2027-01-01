@@ -19,6 +19,7 @@ from .models import MemoryConsent, Order
 from .presentation import order_view
 from .product_tools import CATALOG_TOOLS
 from .prompt_versions import record_prompt_version
+from .subject_quota import QuotaSubject
 
 SYSTEM_PROMPT = ('你是中文客服助手。请根据工具返回的事实回答，资料不足时明确说明。'
                  '不要编造订单、退款、物流或商品结果。当前订单、商品和知识库均为演示数据，会员数据也仅供演示。'
@@ -66,7 +67,8 @@ async def answer(user_id: str, history: list[dict], session_id: str = '', messag
     )
     config = {'recursion_limit': 20}
     if session_id and message_id and user_token:
-        config['callbacks'] = [ModelCallRecorder(session_id, message_id, settings.model)]
+        config['callbacks'] = [ModelCallRecorder(session_id, message_id, settings.model,
+                                                 QuotaSubject.user(user_id))]
     result = await agent.ainvoke({'messages': history}, config=config)
     final = result['messages'][-1]
     if getattr(final, 'type', '') != 'ai' or getattr(final, 'tool_calls', None):

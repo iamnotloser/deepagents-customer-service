@@ -28,6 +28,9 @@ class Settings:
     embedding_model: str = os.getenv('EMBEDDING_MODEL', '')
     semantic_cache_threshold: float = float(os.getenv('SEMANTIC_CACHE_THRESHOLD', '0.92'))
     semantic_cache_ttl_days: int = int(os.getenv('SEMANTIC_CACHE_TTL_DAYS', '7'))
+    # 主体配额判定默认关闭，行为与引入前一致；分别控制客服端与后台用户入口。
+    subject_quota_enabled: bool = os.getenv('SUBJECT_QUOTA_ENABLED', '').strip().lower() in ('1', 'true', 'yes')
+    admin_subject_quota_enabled: bool = os.getenv('ADMIN_SUBJECT_QUOTA_ENABLED', '').strip().lower() in ('1', 'true', 'yes')
 
 
 settings = Settings()

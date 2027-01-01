@@ -17,7 +17,7 @@ from app import admin_captcha
 from app.db import Base, SessionLocal, engine
 from app.main import app
 from app.faq_recall import search_faq
-from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, Complaint, CsatSurvey, InvoiceRequest, Message, ModelCallObservation, Order, PromptVersionRecord, RateLimitRule, SemanticCacheEntry, SensitiveWord, SensitiveWordHitLog, Ticket, User
+from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, Complaint, CsatSurvey, InvoiceRequest, Message, ModelCallObservation, Order, PromptVersionRecord, RateLimitRule, SemanticCacheEntry, SensitiveWord, SensitiveWordHitLog, SubjectQuotaHit, SubjectQuotaLevel, Ticket, User
 from app.agent import SYSTEM_PROMPT
 from app.prompt_versions import fingerprint
 from app.security import passwords
@@ -88,6 +88,22 @@ with SessionLocal() as db:
         RateLimitRule(rule_name='联调限流规则', path_prefix='/api/customer/user/orders', dimension='IP',
                       limit_count=30, algorithm='FIXED_WINDOW', window_seconds=60, priority=10,
                       enabled=False, created_at_ms=current_ms - 700, updated_at_ms=current_ms - 700),
+        SubjectQuotaLevel(level_code='free', level_name='免费用户', subject_type='USER', window_seconds=1800,
+                          token_limit=50000, request_limit=100, exceed_action='BLOCK', enabled=True,
+                          remark='注册用户默认档', created_at_ms=current_ms - 900, updated_at_ms=current_ms - 900),
+        SubjectQuotaLevel(level_code='vip', level_name='VIP用户', subject_type='USER', window_seconds=1800,
+                          token_limit=200000, request_limit=300, exceed_action='BLOCK', enabled=True,
+                          remark='付费用户', created_at_ms=current_ms - 800, updated_at_ms=current_ms - 800),
+        SubjectQuotaLevel(level_code='admin-default', level_name='后台用户', subject_type='ADMIN_USER',
+                          window_seconds=3600, token_limit=2000000, request_limit=200, exceed_action='BLOCK',
+                          enabled=True, remark='后台登录用户默认档', created_at_ms=current_ms - 700,
+                          updated_at_ms=current_ms - 700),
+        SubjectQuotaHit(subject_type='USER', subject_id='U-test', level_code='free', limit_kind='REQUEST',
+                        used=100, limit_value=100, window_seconds=1800, action='BLOCK',
+                        resource='/api/customer/user/orders', created_at_ms=current_ms - 400),
+        SubjectQuotaHit(subject_type='USER', subject_id='U-test', level_code='vip', limit_kind='TOKEN',
+                        used=500, limit_value=500, window_seconds=1800, action='WARN',
+                        resource='ws:chat', created_at_ms=current_ms - 100),
     ])
     db.commit()
     db.add(Complaint(id='CP-integration', user_id='U-test', session_id='S-test', message_id='MSG-test',

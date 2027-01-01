@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from starlette.websockets import WebSocketDisconnect
 
-from app import admin, admin_after_sales, admin_security, agent, attachments, avatars, customer
+from app import admin, admin_after_sales, admin_security, agent, attachments, avatars, customer, subject_quota
 from app.admin_captcha import CaptchaStore
 from app.db import Base, SessionLocal, engine
 from app.main import app
@@ -35,6 +35,7 @@ ORIGINAL_AGENT_ANSWER = agent.answer
 def client(monkeypatch):
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
+    subject_quota.reset_runtime()
 
     async def fake_answer(user_id, history, *_context):
         assert user_id
@@ -43,6 +44,7 @@ def client(monkeypatch):
     monkeypatch.setattr(agent, 'answer', fake_answer)
     with TestClient(app) as client:
         yield client
+    subject_quota.reset_runtime()
     Base.metadata.drop_all(engine)
 
 
@@ -4087,3 +4089,392 @@ def test_rate_limit_rules_enforced_by_middleware(client):
     assert client.get(path, headers={'X-API-Key': 'key-b'}).status_code == 401
     assert client.put(f'{root}/{rule_id}/enabled', params={'enabled': 'false'}, headers=auth).status_code == 200
     LIMITER.reset()
+
+def test_subject_quota_admin_crud_permissions_and_menu(client):
+    import time
+    from app.models import AdminAccount, SubjectQuotaHit
+    with SessionLocal() as db:
+        admin_account = AdminAccount(id='ADM-sq', username='sq-admin', password_hash='unused', nickname='配额管理员',
+                                     role='ADMIN', enabled=True, session_epoch=0)
+        agent_account = AdminAccount(id='AGT-sq', username='sq-agent', password_hash='unused', nickname='配额坐席',
+                                     role='AGENT', enabled=True, session_epoch=0)
+        db.add_all([admin_account, agent_account])
+        db.commit()
+        auth = {'Authorization': admin_security.issue_admin_token(admin_account)}
+        agent_auth = {'Authorization': admin_security.issue_admin_token(agent_account)}
+
+    root = '/api/subject-quota'
+    assert client.get(f'{root}/levels').status_code == 401
+    assert client.get(f'{root}/levels', headers=agent_auth).status_code == 403
+    assert client.get(f'{root}/levels', headers=auth).json()['data'] == []
+    payload = {'levelCode': 'vip', 'levelName': 'VIP用户', 'subjectType': 'USER', 'windowSeconds': 1800,
+               'tokenLimit': 200000, 'requestLimit': 300, 'exceedAction': 'BLOCK', 'enabled': True,
+               'remark': '付费用户'}
+    assert client.post(f'{root}/levels', json=payload, headers=agent_auth).status_code == 403
+    assert client.post(f'{root}/levels', json={**payload, 'levelCode': '  '}, headers=auth).status_code == 400
+    assert client.post(f'{root}/levels', json={**payload, 'levelName': '  '}, headers=auth).status_code == 400
+    assert client.post(f'{root}/levels', json={**payload, 'subjectType': 'BAD'}, headers=auth).status_code == 400
+    assert client.post(f'{root}/levels', json={**payload, 'exceedAction': 'DROP'}, headers=auth).status_code == 400
+    assert client.post(f'{root}/levels', json={**payload, 'windowSeconds': 59}, headers=auth).status_code == 422
+    assert client.post(f'{root}/levels', json={**payload, 'tokenLimit': -1}, headers=auth).status_code == 422
+    assert client.post(f'{root}/levels', json={**payload, 'requestLimit': -1}, headers=auth).status_code == 422
+    assert client.post(f'{root}/levels', json=payload, headers=auth).status_code == 200
+    assert client.post(f'{root}/levels', json={**payload, 'levelName': 'VIP会员', 'tokenLimit': 250000,
+                                              'remark': ''}, headers=auth).status_code == 200
+    levels = client.get(f'{root}/levels', headers=auth).json()['data']
+    assert levels == [{'tenantId': 'default', 'levelCode': 'vip', 'levelName': 'VIP会员',
+                       'subjectType': 'USER', 'windowSeconds': 1800, 'tokenLimit': 250000,
+                       'requestLimit': 300, 'exceedAction': 'BLOCK', 'enabled': True, 'remark': None}]
+    admin_level = {'levelCode': 'admin-default', 'levelName': '后台用户', 'subjectType': 'ADMIN_USER',
+                   'windowSeconds': 3600, 'tokenLimit': 2000000, 'requestLimit': 200,
+                   'exceedAction': 'BLOCK', 'enabled': True, 'remark': None}
+    assert client.post(f'{root}/levels', json=admin_level, headers=auth).status_code == 200
+    assert [item['levelCode'] for item in client.get(f'{root}/levels', headers=auth).json()['data']] == \
+        ['admin-default', 'vip']
+
+    owner = signup(client, 'sq-user-a')
+    signup(client, 'sq-user-b')
+    page = client.get(f'{root}/users', params={'pageNum': 1, 'pageSize': 1}, headers=auth).json()['data']
+    assert page['total'] == 2 and page['pageNum'] == 1 and page['pageSize'] == 1 and len(page['list']) == 1
+    first = page['list'][0]
+    assert set(first) == {'userId', 'username', 'nickname', 'levelCode', 'status'}
+    assert first['username'] == 'sq-user-a' and first['status'] == 'ACTIVE' and first['levelCode'] is None
+    second_page = client.get(f'{root}/users', params={'pageNum': 2, 'pageSize': 1}, headers=auth).json()['data']
+    assert [item['username'] for item in second_page['list']] == ['sq-user-b']
+    assert client.get(f'{root}/users', params={'keyword': 'sq-user-b'}, headers=auth).json()['data']['total'] == 1
+    assert client.get(f'{root}/users', params={'keyword': 'SQ-USER'}, headers=auth).json()['data']['total'] == 2
+
+    assert client.post(f'{root}/users/level', json={'userId': owner['userId'], 'levelCode': 'vip'},
+                       headers=agent_auth).status_code == 403
+    assert client.post(f'{root}/users/level', json={'userId': owner['userId'], 'levelCode': 'ghost'},
+                       headers=auth).status_code == 400
+    assert client.post(f'{root}/users/level', json={'userId': '  ', 'levelCode': 'vip'},
+                       headers=auth).status_code == 400
+    assert client.post(f'{root}/users/level', json={'userId': owner['userId'], 'levelCode': 'vip'},
+                       headers=auth).status_code == 200
+    with SessionLocal() as db:
+        assert db.get(User, owner['userId']).level_code == 'vip'
+    updated = client.get(f'{root}/users', params={'keyword': 'sq-user-a'}, headers=auth).json()['data']['list'][0]
+    assert updated['levelCode'] == 'vip'
+    assert client.post(f'{root}/users/level', json={'userId': owner['userId'], 'levelCode': ''},
+                       headers=auth).status_code == 200
+    with SessionLocal() as db:
+        assert db.get(User, owner['userId']).level_code is None
+
+    admin_users = client.get(f'{root}/admin-users', params={'keyword': 'sq-admin'},
+                             headers=auth).json()['data']
+    assert admin_users['total'] == 1
+    assert admin_users['list'][0] == {'userId': 'ADM-sq', 'username': 'sq-admin', 'nickname': '配额管理员',
+                                      'levelCode': None, 'status': 1}
+    assert client.post(f'{root}/admin-users/level', json={'userId': 'ADM-sq', 'levelCode': 'admin-default'},
+                       headers=agent_auth).status_code == 403
+    assert client.post(f'{root}/admin-users/level', json={'userId': 'ADM-sq', 'levelCode': 'ghost'},
+                       headers=auth).status_code == 400
+    assert client.post(f'{root}/admin-users/level', json={'userId': 'ADM-sq', 'levelCode': 'admin-default'},
+                       headers=auth).status_code == 200
+    with SessionLocal() as db:
+        assert db.get(AdminAccount, 'ADM-sq').level_code == 'admin-default'
+    assert client.get(f'{root}/admin-users', params={'keyword': 'sq-admin'}, headers=auth).json()['data']['list'][0][
+        'levelCode'] == 'admin-default'
+    assert client.post(f'{root}/admin-users/level', json={'userId': 'ADM-sq', 'levelCode': None},
+                       headers=auth).status_code == 200
+    with SessionLocal() as db:
+        assert db.get(AdminAccount, 'ADM-sq').level_code is None
+
+    now = time.time_ns() // 1_000_000
+    with SessionLocal() as db:
+        db.add_all([
+            SubjectQuotaHit(subject_type='USER', subject_id='U-a', level_code='vip', limit_kind='REQUEST',
+                            used=100, limit_value=100, window_seconds=1800, action='BLOCK',
+                            resource='/api/customer/user/orders', created_at_ms=now - 1000),
+            SubjectQuotaHit(subject_type='USER', subject_id='U-a', level_code='free', limit_kind='TOKEN',
+                            used=50, limit_value=50, window_seconds=1800, action='WARN',
+                            resource='ws:chat', created_at_ms=now - 500),
+            SubjectQuotaHit(subject_type='USER', subject_id='U-b', level_code='free', limit_kind='REQUEST',
+                            used=1, limit_value=1, window_seconds=1800, action='BLOCK',
+                            resource='/api/customer/user/tickets', created_at_ms=now - 25 * 3_600_000),
+        ])
+        db.commit()
+    hits = client.get(f'{root}/hits', headers=auth).json()['data']
+    assert [(item['subjectId'], item['limitKind'], item['action']) for item in hits] == \
+        [('U-a', 'TOKEN', 'WARN'), ('U-a', 'REQUEST', 'BLOCK')]
+    assert hits[0] == {'subjectType': 'USER', 'subjectId': 'U-a', 'levelCode': 'free', 'limitKind': 'TOKEN',
+                       'used': 50, 'limitValue': 50, 'windowSeconds': 1800, 'action': 'WARN',
+                       'resource': 'ws:chat', 'createdAtMs': now - 500}
+    assert len(client.get(f'{root}/hits', params={'hours': 48}, headers=auth).json()['data']) == 3
+    assert len(client.get(f'{root}/hits', params={'hours': 24, 'limit': 1}, headers=auth).json()['data']) == 1
+    assert len(client.get(f'{root}/hits', params={'hours': 0, 'limit': 0}, headers=auth).json()['data']) == 2
+    rank = client.get(f'{root}/hits/rank', headers=auth).json()['data']
+    assert rank == [{'subjectType': 'USER', 'subjectId': 'U-a', 'levelCode': 'vip',
+                     'hitCount': 2, 'lastHitAtMs': now - 500}]
+    rank_48 = client.get(f'{root}/hits/rank', params={'hours': 48}, headers=auth).json()['data']
+    assert [item['subjectId'] for item in rank_48] == ['U-a', 'U-b']
+    assert len(client.get(f'{root}/hits/rank', params={'hours': 48, 'limit': 1}, headers=auth).json()['data']) == 1
+
+    assert client.delete(f'{root}/levels', params={'levelCode': 'vip'}, headers=agent_auth).status_code == 403
+    assert client.delete(f'{root}/levels', params={'levelCode': 'vip'}, headers=auth).status_code == 200
+    assert client.delete(f'{root}/levels', params={'levelCode': 'vip'}, headers=auth).status_code == 200
+    assert [item['levelCode'] for item in client.get(f'{root}/levels', headers=auth).json()['data']] == \
+        ['admin-default']
+    menu = client.get('/api/menu/routes', headers=auth).json()['data']
+    assert any(child['path'] == '/contentguard/subject-quota' for group in menu for child in group['children'])
+    agent_menu = client.get('/api/menu/routes', headers=agent_auth).json()['data']
+    assert all(child['path'] != '/contentguard/subject-quota'
+               for group in agent_menu for child in group['children'])
+
+
+def test_subject_quota_runtime_enforcement_and_quota_snapshot(client, monkeypatch):
+    from dataclasses import replace
+    from app import subject_quota as sq
+    from app.models import SubjectQuotaHit
+    with SessionLocal() as db:
+        admin_account = AdminAccount(id='ADM-sqrun', username='sqrun-admin', password_hash='unused',
+                                     nickname='配额管理员', role='ADMIN', enabled=True, session_epoch=0)
+        db.add(admin_account)
+        db.commit()
+        auth = {'Authorization': admin_security.issue_admin_token(admin_account)}
+    admin_root = '/api/subject-quota'
+
+    def save_level(**fields):
+        payload = {'levelCode': 'strict', 'levelName': '严格档', 'subjectType': 'USER', 'windowSeconds': 60,
+                   'tokenLimit': 50, 'requestLimit': 2, 'exceedAction': 'BLOCK', 'enabled': True}
+        payload.update(fields)
+        assert client.post(f'{admin_root}/levels', json=payload, headers=auth).status_code == 200
+
+    def assign_level(user_id: str, level_code: str | None):
+        assert client.post(f'{admin_root}/users/level', json={'userId': user_id, 'levelCode': level_code},
+                           headers=auth).status_code == 200
+
+    save_level()
+    disabled_user = signup(client, 'sq-disabled')
+    assign_level(disabled_user['userId'], 'strict')
+    for _ in range(4):
+        assert client.get('/api/customer/user/orders', headers=headers(disabled_user)).status_code == 200
+    assert client.get('/api/customer/user/quota', headers=headers(disabled_user)).json() == {
+        'levelCode': None, 'windowSeconds': 0, 'tokenUsed': 0, 'tokenLimit': 0, 'tokenRemaining': -1,
+        'requestUsed': 0, 'requestLimit': 0, 'requestRemaining': -1, 'limited': False}
+
+    monkeypatch.setattr(sq, 'settings', replace(sq.settings, subject_quota_enabled=True))
+    sq.reset_runtime()
+    user = signup(client, 'sq-runtime')
+    session = client.post('/api/customer/user/sessions', headers=headers(user)).json()
+    sq.reset_runtime()
+    # 无分档时回落内置 free 档；额度自查接口本身不计数。
+    builtin = client.get('/api/customer/user/quota', headers=headers(user)).json()
+    assert builtin == {'levelCode': 'free', 'windowSeconds': 1800, 'tokenUsed': 0, 'tokenLimit': 50000,
+                       'tokenRemaining': 50000, 'requestUsed': 0, 'requestLimit': 100,
+                       'requestRemaining': 100, 'limited': True}
+    assert client.get('/api/customer/user/quota', headers=headers(user)).json()['requestUsed'] == 0
+    assign_level(user['userId'], 'strict')
+    assert client.get('/api/customer/user/quota', headers=headers(user)).json() == {
+        'levelCode': 'strict', 'windowSeconds': 60, 'tokenUsed': 0, 'tokenLimit': 50, 'tokenRemaining': 50,
+        'requestUsed': 0, 'requestLimit': 2, 'requestRemaining': 2, 'limited': True}
+    sq.reset_runtime()
+    assert client.get('/api/customer/user/orders', headers=headers(user)).status_code == 200
+    assert client.get('/api/customer/user/orders', headers=headers(user)).status_code == 200
+    denied = client.get('/api/customer/user/orders', headers=headers(user))
+    assert denied.status_code == 429 and denied.headers['Retry-After'] == '60'
+    assert denied.json() == {'status': 429, 'error': 'Too Many Requests', 'kind': 'REQUEST',
+                             'retryAfterSeconds': 60,
+                             'message': '提问太频繁了：最近 1 分钟内已达 2 次上限，请稍后再试。'}
+    with SessionLocal() as db:
+        hits = db.query(SubjectQuotaHit).filter(SubjectQuotaHit.subject_id == user['userId']).all()
+        assert len(hits) == 1
+        hit = hits[0]
+        assert (hit.subject_type, hit.level_code, hit.limit_kind, hit.used, hit.limit_value,
+                hit.window_seconds, hit.action, hit.resource) == \
+            ('USER', 'strict', 'REQUEST', 2, 2, 60, 'BLOCK', '/api/customer/user/orders')
+    # 超限后额度自查与恢复读取仍可用，且不再消耗额度。
+    quota_after = client.get('/api/customer/user/quota', headers=headers(user)).json()
+    assert quota_after['requestUsed'] == 2 and quota_after['requestRemaining'] == 0
+    assert client.get(f"/api/customer/user/sessions/{session['sessionId']}/messages",
+                      headers=headers(user)).status_code == 200
+    assert client.get(f"/api/customer/user/tickets/{session['ticketId']}",
+                      headers=headers(user)).status_code == 200
+    assert client.get('/api/customer/user/quota', headers=headers(user)).json()['requestUsed'] == 2
+
+    # token 维度：没有次数上限时不记录请求数，只累加模型 token。
+    save_level(levelCode='token-only', levelName='Token档', tokenLimit=100, requestLimit=0, windowSeconds=60)
+    token_user = signup(client, 'sq-token')
+    assign_level(token_user['userId'], 'token-only')
+    sq.reset_runtime()
+    initial = client.get('/api/customer/user/quota', headers=headers(token_user)).json()
+    assert initial == {'levelCode': 'token-only', 'windowSeconds': 60, 'tokenUsed': 0, 'tokenLimit': 100,
+                       'tokenRemaining': 100, 'requestUsed': 0, 'requestLimit': 0, 'requestRemaining': -1,
+                       'limited': True}
+    sq.record_tokens(sq.QuotaSubject.user(token_user['userId']), 120)
+    token_denied = client.get('/api/customer/user/orders', headers=headers(token_user))
+    assert token_denied.status_code == 429 and token_denied.headers['Retry-After'] == '60'
+    assert token_denied.json()['kind'] == 'TOKEN'
+    assert token_denied.json()['message'] == '最近 1 分钟的用量额度已用完，请稍后再试或联系管理员提升额度。'
+    token_quota = client.get('/api/customer/user/quota', headers=headers(token_user)).json()
+    assert token_quota['tokenUsed'] == 120 and token_quota['tokenRemaining'] == 0
+    assert token_quota['requestUsed'] == 0 and token_quota['requestRemaining'] == -1
+    with SessionLocal() as db:
+        token_hit = db.query(SubjectQuotaHit).filter(SubjectQuotaHit.subject_id == token_user['userId']).one()
+        assert (token_hit.limit_kind, token_hit.used, token_hit.limit_value, token_hit.action) == \
+            ('TOKEN', 120, 100, 'BLOCK')
+
+    # WARN 只记录命中，不拦截请求。
+    save_level(levelCode='warn-level', levelName='观察档', requestLimit=1, tokenLimit=0,
+               exceedAction='WARN', windowSeconds=60)
+    warn_user = signup(client, 'sq-warn')
+    assign_level(warn_user['userId'], 'warn-level')
+    sq.reset_runtime()
+    for _ in range(3):
+        assert client.get('/api/customer/user/orders', headers=headers(warn_user)).status_code == 200
+    warn_quota = client.get('/api/customer/user/quota', headers=headers(warn_user)).json()
+    assert warn_quota['requestUsed'] == 3 and warn_quota['requestLimit'] == 1
+    assert warn_quota['requestRemaining'] == 0 and warn_quota['limited'] is True
+    with SessionLocal() as db:
+        warn_hits = db.query(SubjectQuotaHit).filter(SubjectQuotaHit.subject_id == warn_user['userId']) \
+            .order_by(SubjectQuotaHit.id).all()
+        assert [(item.action, item.used, item.limit_kind) for item in warn_hits] == \
+            [('WARN', 1, 'REQUEST'), ('WARN', 2, 'REQUEST')]
+
+    # 匿名 IP 与 API Key 主体：API Key 只保存指纹，不落明文。
+    save_level(levelCode='anonymous', levelName='匿名档', subjectType='IP', tokenLimit=0, requestLimit=1,
+               windowSeconds=60)
+    assert client.get('/api/customer/user/orders').status_code == 401
+    ip_denied = client.get('/api/customer/user/orders')
+    assert ip_denied.status_code == 429 and ip_denied.json()['kind'] == 'REQUEST'
+    save_level(levelCode='api-key', levelName='接入档', subjectType='API_KEY', tokenLimit=0, requestLimit=1,
+               windowSeconds=60)
+    api_headers = {'X-API-Key': 'plain-secret-key'}
+    assert client.get('/api/customer/user/orders', headers=api_headers).status_code == 401
+    key_denied = client.get('/api/customer/user/orders', headers=api_headers)
+    assert key_denied.status_code == 429 and key_denied.json()['kind'] == 'REQUEST'
+    with SessionLocal() as db:
+        api_hit = db.query(SubjectQuotaHit).filter(SubjectQuotaHit.subject_type == 'API_KEY').one()
+        assert api_hit.subject_id != 'plain-secret-key' and len(api_hit.subject_id) == 16
+
+    # 滑动窗口过期后释放额度。
+    counter = sq.WindowCounter()
+    clock = [100.0]
+    original_monotonic = sq.time.monotonic
+    monkeypatch.setattr(sq.time, 'monotonic', lambda: clock[0])
+    try:
+        counter.increment('window-key', 2, 60)
+        assert counter.current_sum('window-key', 60) == 2
+        clock[0] = 161.0
+        assert counter.current_sum('window-key', 60) == 0
+    finally:
+        monkeypatch.setattr(sq.time, 'monotonic', original_monotonic)
+
+
+def test_subject_quota_ws_chat_and_token_recorder(client, monkeypatch):
+    from dataclasses import replace
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, LLMResult
+    from app import subject_quota as sq
+    from app.model_call_recorder import ModelCallRecorder
+    from app.models import Message, ModelCallObservation, SubjectQuotaHit
+    monkeypatch.setattr(sq, 'settings', replace(sq.settings, subject_quota_enabled=True))
+    with SessionLocal() as db:
+        admin_account = AdminAccount(id='ADM-sqws', username='sqws-admin', password_hash='unused',
+                                     nickname='配额管理员', role='ADMIN', enabled=True, session_epoch=0)
+        db.add(admin_account)
+        db.commit()
+        auth = {'Authorization': admin_security.issue_admin_token(admin_account)}
+    root = '/api/subject-quota'
+    assert client.post(f'{root}/levels', json={
+        'levelCode': 'chat-limit', 'levelName': '对话档', 'subjectType': 'USER', 'windowSeconds': 60,
+        'tokenLimit': 0, 'requestLimit': 1, 'exceedAction': 'BLOCK', 'enabled': True}, headers=auth).status_code == 200
+    assert client.post(f'{root}/levels', json={
+        'levelCode': 'token-limit', 'levelName': 'Token档', 'subjectType': 'USER', 'windowSeconds': 60,
+        'tokenLimit': 10, 'requestLimit': 0, 'exceedAction': 'BLOCK', 'enabled': True}, headers=auth).status_code == 200
+
+    owner = signup(client, 'sqws-user')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    assert client.post(f'{root}/users/level', json={'userId': owner['userId'], 'levelCode': 'chat-limit'},
+                       headers=auth).status_code == 200
+    sq.reset_runtime()
+    replies = ['第一条回复']
+    received = []
+
+    async def answer(user_id, history, *_context):
+        received.append(history[-1]['content'])
+        return replies.pop(0)
+
+    monkeypatch.setattr(agent, 'answer', answer)
+
+    with client.websocket_connect('/ws/user?token=' + owner['token']) as ws:
+        ws.send_json({'type': 'chat', 'data': {'sessionId': session['sessionId'], 'content': '你好',
+                                               'clientMsgId': 'sq-ws-1'}})
+        accepted = ws.receive_json()
+        assert accepted['type'] == 'chat_accepted'
+        done = ws.receive_json()
+        assert done['type'] == 'chat_done' and done['data']['content'] == '第一条回复'
+    with client.websocket_connect('/ws/user?token=' + owner['token']) as ws:
+        ws.send_json({'type': 'chat', 'data': {'sessionId': session['sessionId'], 'content': '再问一次',
+                                               'clientMsgId': 'sq-ws-2'}})
+        blocked = ws.receive_json()
+    assert blocked['type'] == 'error'
+    assert blocked['data']['code'] == 'CHAT_QUOTA_EXCEEDED'
+    assert blocked['data']['message'] == '提问太频繁了：最近 1 分钟内已达 1 次上限，请稍后再试。'
+    assert blocked['data']['acceptance'] == 'REJECTED'
+    assert received == ['你好']
+    with SessionLocal() as db:
+        user_messages = db.query(Message).filter(Message.session_id == session['sessionId'],
+                                                 Message.sender_type == 'USER').all()
+        assert [item.content for item in user_messages] == ['你好']
+        hit = db.query(SubjectQuotaHit).filter(SubjectQuotaHit.subject_type == 'USER',
+                                               SubjectQuotaHit.subject_id == owner['userId']).one()
+        assert (hit.limit_kind, hit.used, hit.limit_value, hit.resource, hit.action) == \
+            ('REQUEST', 1, 1, 'ws:chat', 'BLOCK')
+
+    token_owner = signup(client, 'sqws-token')
+    token_session = client.post('/api/customer/user/sessions', headers=headers(token_owner)).json()
+    assert client.post(f'{root}/users/level', json={'userId': token_owner['userId'], 'levelCode': 'token-limit'},
+                       headers=auth).status_code == 200
+    with SessionLocal() as db:
+        db.add(Message(message_id='MSG-sqws-token', session_id=token_session['sessionId'],
+                       ticket_id=token_session['ticketId'], sender_type='USER', sender_id=token_owner['userId'],
+                       content='问题', created_at_ms=1))
+        db.commit()
+    sq.reset_runtime()
+    recorder = ModelCallRecorder(token_session['sessionId'], 'MSG-sqws-token', 'test-model',
+                                 sq.QuotaSubject.user(token_owner['userId']))
+    run = uuid4()
+    recorder.on_chat_model_start({}, [], run_id=run)
+    response = LLMResult(generations=[[ChatGeneration(message=AIMessage(
+        content='答复', usage_metadata={'input_tokens': 7, 'output_tokens': 3, 'total_tokens': 10}))]])
+    recorder.on_llm_end(response, run_id=run)
+    with SessionLocal() as db:
+        assert db.get(ModelCallObservation, str(run)) is not None
+    quota = client.get('/api/customer/user/quota', headers=headers(token_owner)).json()
+    assert quota['tokenUsed'] == 10 and quota['tokenRemaining'] == 0 and quota['limited'] is True
+    denied = client.get('/api/customer/user/orders', headers=headers(token_owner))
+    assert denied.status_code == 429 and denied.json()['kind'] == 'TOKEN'
+    with SessionLocal() as db:
+        token_hit = db.query(SubjectQuotaHit).filter(SubjectQuotaHit.subject_id == token_owner['userId']).one()
+        assert (token_hit.limit_kind, token_hit.used, token_hit.limit_value) == ('TOKEN', 10, 10)
+
+
+def test_admin_subject_quota_enforcement(client, monkeypatch):
+    from dataclasses import replace
+    from app import subject_quota as sq
+    from app.models import SubjectQuotaHit, SubjectQuotaLevel
+    monkeypatch.setattr(sq, 'settings', replace(sq.settings, admin_subject_quota_enabled=True))
+    with SessionLocal() as db:
+        admin_account = AdminAccount(id='ADM-aq', username='aq-admin', password_hash='unused', nickname='管理员',
+                                     role='ADMIN', enabled=True, level_code='aq-strict', session_epoch=0)
+        db.add(admin_account)
+        db.add(SubjectQuotaLevel(level_code='aq-strict', level_name='后台严格档', subject_type='ADMIN_USER',
+                                 window_seconds=60, token_limit=0, request_limit=1, exceed_action='BLOCK',
+                                 enabled=True, created_at_ms=1, updated_at_ms=1))
+        db.commit()
+        auth = {'Authorization': 'Bearer ' + admin_security.issue_admin_token(admin_account)}
+    sq.reset_runtime()
+    path = '/api/workspace/project/chat/stream'
+    assert client.post(path, headers=auth).status_code == 404
+    denied = client.post(path, headers=auth)
+    assert denied.status_code == 429 and denied.headers['Retry-After'] == '60'
+    body = denied.json()
+    assert body['code'] == 40043 and body['data'] is None
+    assert body['message'] == '提问太频繁了：最近 1 分钟内已达 1 次上限，请稍后再试。'
+    with SessionLocal() as db:
+        hit = db.query(SubjectQuotaHit).filter(SubjectQuotaHit.subject_type == 'ADMIN_USER').one()
+        assert (hit.subject_id, hit.level_code, hit.limit_kind, hit.used, hit.limit_value, hit.resource) == \
+            ('ADM-aq', 'aq-strict', 'REQUEST', 1, 1, path)
+    assert client.get('/api/subject-quota/levels', headers=auth).status_code == 200

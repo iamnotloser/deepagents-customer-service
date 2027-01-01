@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from . import agent, connections
+from . import agent, connections, subject_quota
 from .admin_security import agent_from_ws_token
 from .customer import new_id, now_ms, submit_refund_form
 from .db import SessionLocal
@@ -124,7 +124,15 @@ async def user_socket(ws: WebSocket):
                 duplicate = saved is not None
                 handoff_event = None
                 refund_bot = None
+                quota_subject = subject_quota.QuotaSubject.user(user_id)
                 if not saved:
+                    quota_decision = subject_quota.check(quota_subject, 'ws:chat')
+                    if quota_decision.should_block:
+                        db.rollback()
+                        await ws.send_json({'type': 'error', 'data': {'code': 'CHAT_QUOTA_EXCEEDED',
+                            'message': quota_decision.message, 'sessionId': session_id,
+                            'clientMsgId': client_id, 'acceptance': 'REJECTED'}})
+                        continue
                     saved = Message(message_id=new_id('MSG'), session_id=session_id, ticket_id=ticket.id,
                                     sender_type='USER', sender_id=user_id, content=content, client_msg_id=client_id, created_at_ms=now_ms())
                     db.add(saved)
@@ -160,6 +168,7 @@ async def user_socket(ws: WebSocket):
                         db.rollback()
                         await ws.send_json({'type': 'error', 'data': {'message': '消息受理冲突，请核对后重试', 'sessionId': session_id, 'clientMsgId': client_id, 'acceptance': 'UNKNOWN'}})
                         continue
+                    subject_quota.record_request(quota_subject)
                 ticket_id = ticket.id
                 status = ticket.status
                 handoff_event_id = handoff_event.id if handoff_event else None

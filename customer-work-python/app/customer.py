@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import attachments, avatars, connections
+from . import attachments, avatars, connections, subject_quota
 from .db import SessionLocal, get_db
 from .models import (
     ApprovalRequest, ChatAttachment, CsatSurvey, DemoMember, MemoryConsent, Message, MessageFeedback, Order, SlotFillingProgress,
@@ -696,10 +696,8 @@ def feedback_detail(message_id: str, user: User = Depends(current_user), db: Ses
 
 @router.get('/user/quota')
 def quota(user: User = Depends(current_user)):
-    # 当前 Python 原型尚未启用分层限流，返回与 Java SubjectQuotaUsage.unlimited() 一致的空快照。
-    return {'levelCode': None, 'windowSeconds': 0, 'tokenUsed': 0, 'tokenLimit': 0,
-            'tokenRemaining': -1, 'requestUsed': 0, 'requestLimit': 0,
-            'requestRemaining': -1, 'limited': False}
+    # 主体配额未启用或用户没有生效等级时返回与 Java SubjectQuotaUsage.unlimited() 一致的空快照。
+    return subject_quota.usage(subject_quota.QuotaSubject.user(user.id)).view()
 
 @router.get('/user/orders')
 def orders(user: User = Depends(current_user), db: Session = Depends(get_db)):

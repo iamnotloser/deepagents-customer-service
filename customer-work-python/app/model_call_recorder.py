@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from .db import SessionLocal
 from .models import ModelCallObservation
+from .subject_quota import record_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -33,11 +34,12 @@ def reported_usage(response) -> tuple[int | None, int | None, int | None]:
 
 class ModelCallRecorder(BaseCallbackHandler):
     """One callback instance per authenticated request; logging failures never expose provider details."""
-    def __init__(self, session_id: str, message_id: str, model_name: str):
+    def __init__(self, session_id: str, message_id: str, model_name: str, quota_subject=None):
         super().__init__()
         self.session_id = session_id
         self.message_id = message_id
         self.model_name = model_name[:128]
+        self.quota_subject = quota_subject
 
     def _start(self, run_id: UUID) -> None:
         try:
@@ -66,6 +68,10 @@ class ModelCallRecorder(BaseCallbackHandler):
                 db.commit()
         except SQLAlchemyError:
             logger.warning('模型调用统计暂不可用')
+        if self.quota_subject is not None:
+            total = (usage[0] or 0) + (usage[1] or 0)
+            if total > 0:
+                record_tokens(self.quota_subject, total)
 
     def on_llm_end(self, response, *, run_id, **kwargs):
         self._finish(run_id, 'SUCCEEDED', reported_usage(response))
