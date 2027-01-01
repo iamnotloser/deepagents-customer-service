@@ -495,6 +495,32 @@ class SubjectQuotaHit(Base):
     created_at_ms: Mapped[int] = mapped_column(BigInteger, index=True)
 
 
+class DictType(Base):
+    """业务字典类型：统一维护后台下拉与标签选项。"""
+    __tablename__ = 'dict_types'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    dict_type: Mapped[str] = mapped_column(String(64), unique=True)
+    type_name: Mapped[str] = mapped_column(String(64))
+    remark: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+    updated_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class DictItem(Base):
+    __tablename__ = 'dict_items'
+    __table_args__ = (UniqueConstraint('dict_type', 'item_key', name='uq_dict_item_key'),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    dict_type: Mapped[str] = mapped_column(String(64), index=True)
+    item_key: Mapped[str] = mapped_column(String(128))
+    item_label: Mapped[str] = mapped_column(String(128))
+    sort: Mapped[int] = mapped_column(Integer, default=0)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    remark: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+    updated_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
 class SiteMessage(Base):
     """后台站内消息：一条消息一个接收人，供顶栏铃铛查询未读数与标记已读。"""
     __tablename__ = 'site_messages'

@@ -4896,3 +4896,151 @@ def test_site_messages_and_single_tenant_view(client):
     remaining = client.get('/api/message/page', params={'readFlag': 0}, headers=auth).json()['data']
     assert remaining['total'] == 0
     assert client.post('/api/message/read-all', headers=agent_auth).status_code == 200
+
+
+def test_dict_management_and_options(client):
+    from app.models import AdminAccount
+
+    with SessionLocal() as db:
+        admin_account = AdminAccount(id='ADM-dict', username='dict-admin', password_hash='unused',
+                                     nickname='字典管理员', role='ADMIN', enabled=True, session_epoch=0)
+        agent_account = AdminAccount(id='AGT-dict', username='dict-agent', password_hash='unused',
+                                     nickname='字典坐席', role='AGENT', enabled=True, session_epoch=0)
+        db.add_all([admin_account, agent_account])
+        db.commit()
+        auth = {'Authorization': 'Bearer ' + admin_security.issue_admin_token(admin_account)}
+        agent_auth = {'Authorization': 'Bearer ' + admin_security.issue_admin_token(agent_account)}
+
+    assert client.get('/api/dict/types').status_code == 401
+    assert client.get('/api/dict/options/order_status').status_code == 401
+    assert client.get('/api/dict/types', headers=agent_auth).status_code == 403
+    assert client.get('/api/dict/types', headers=auth).json()['data'] == []
+
+    invalid_code = client.post('/api/dict/types', json={'dictType': 'OrderStatus', 'typeName': '订单状态'},
+                               headers=auth)
+    assert invalid_code.status_code == 400
+    assert invalid_code.json()['message'] == '类型编码须为小写字母开头的小写字母/数字/下划线，2-64 位'
+    assert client.post('/api/dict/types', json={'dictType': 'x', 'typeName': 'x'}, headers=auth).status_code == 400
+    assert client.post('/api/dict/types', json={'dictType': 'order_status', 'typeName': '  '},
+                       headers=auth).json()['message'] == '类型名称不能为空'
+    assert client.post('/api/dict/types', json={'dictType': 'order_status', 'typeName': 'x' * 65},
+                       headers=auth).status_code == 400
+    assert client.post('/api/dict/types', json={'dictType': 'order_status', 'typeName': '订单状态',
+                                                'remark': 'x' * 256}, headers=auth).status_code == 400
+    assert client.post('/api/dict/types', json={'dictType': 'order_status', 'typeName': '订单状态',
+                                                'extra': 1}, headers=auth).status_code == 422
+
+    created = client.post('/api/dict/types', json={'dictType': 'order_status', 'typeName': '订单状态',
+                                                   'remark': '订单下拉'}, headers=auth)
+    assert created.status_code == 200 and created.json()['data'] is None
+    assert client.post('/api/dict/types', json={'dictType': 'order_status', 'typeName': '重复'},
+                       headers=auth).status_code == 409
+    assert client.post('/api/dict/types', json={'dictType': 'refund_reason', 'typeName': '退款原因',
+                                                'enabled': False}, headers=auth).status_code == 200
+
+    types = client.get('/api/dict/types', headers=auth).json()['data']
+    assert [row['dictType'] for row in types] == ['order_status', 'refund_reason']
+    assert types[0]['id'] > 0 and types[0]['enabled'] is True and types[0]['itemCount'] == 0
+    assert types[0]['remark'] == '订单下拉' and types[0]['createdAtMs'] > 0 and types[0]['updatedAtMs'] > 0
+    assert types[1]['enabled'] is False
+    type_id = types[0]['id']
+    other_type_id = types[1]['id']
+
+    missing_type = client.put('/api/dict/types/9999', json={'dictType': 'order_status', 'typeName': 'x'},
+                              headers=auth)
+    assert missing_type.status_code == 404 and missing_type.json()['message'] == '字典类型不存在: 9999'
+    rename_code = client.put(f'/api/dict/types/{type_id}', json={'dictType': 'new_code', 'typeName': 'x'},
+                             headers=auth)
+    assert rename_code.status_code == 400
+    assert rename_code.json()['message'] == '字典类型编码不允许变更: order_status'
+    assert client.put(f'/api/dict/types/{type_id}', json={
+        'dictType': 'order_status', 'typeName': '订单状态2', 'remark': '', 'enabled': False},
+        headers=auth).status_code == 200
+    after_type_update = client.get('/api/dict/types', headers=auth).json()['data'][0]
+    assert after_type_update['typeName'] == '订单状态2' and after_type_update['remark'] is None
+    assert after_type_update['enabled'] is False
+    assert client.put(f'/api/dict/types/{type_id}', json={'dictType': 'order_status', 'typeName': '订单状态2'},
+                      headers=auth).status_code == 200
+    still_disabled = client.get('/api/dict/types', headers=auth).json()['data'][0]
+    assert still_disabled['enabled'] is False
+    assert client.put(f'/api/dict/types/{type_id}', json={
+        'dictType': 'order_status', 'typeName': '订单状态2', 'enabled': True}, headers=auth).status_code == 200
+    assert client.put(f'/api/dict/types/{type_id}', json={'dictType': 'order_status', 'typeName': '订单状态2'},
+                      headers=agent_auth).status_code == 403
+
+    assert client.get('/api/dict/items', headers=auth).status_code == 400
+    assert client.post('/api/dict/items', params={'dictType': 'unknown_type'}, json={
+        'itemKey': 'PAID', 'itemLabel': '已支付'}, headers=auth).status_code == 404
+    assert client.post('/api/dict/items', params={'dictType': ''}, json={
+        'itemKey': 'PAID', 'itemLabel': '已支付'}, headers=auth).json()['message'] == '缺少字典类型编码'
+    assert client.post('/api/dict/items', params={'dictType': 'order_status'}, json={
+        'itemKey': '', 'itemLabel': '已支付'}, headers=auth).json()['message'] == '字典项键不能为空'
+    assert client.post('/api/dict/items', params={'dictType': 'order_status'}, json={
+        'itemKey': 'PAID', 'itemLabel': '  '}, headers=auth).json()['message'] == '字典项标签不能为空'
+    assert client.post('/api/dict/items', params={'dictType': 'order_status'}, json={
+        'itemKey': 'x' * 129, 'itemLabel': '已支付'}, headers=auth).status_code == 400
+    assert client.post('/api/dict/items', params={'dictType': 'order_status'}, json={
+        'itemKey': 'PAID', 'itemLabel': '已支付', 'remark': 'x' * 256}, headers=auth).status_code == 400
+
+    assert client.post('/api/dict/items', params={'dictType': 'order_status'}, json={
+        'itemKey': 'PAID', 'itemLabel': '已支付', 'sort': 10}, headers=auth).status_code == 200
+    assert client.post('/api/dict/items', params={'dictType': 'order_status'}, json={
+        'itemKey': 'CREATED', 'itemLabel': '待支付', 'sort': 5}, headers=auth).status_code == 200
+    assert client.post('/api/dict/items', params={'dictType': 'order_status'}, json={
+        'itemKey': 'CANCELLED', 'itemLabel': '已取消', 'sort': 20, 'enabled': False}, headers=auth).status_code == 200
+    duplicate_item = client.post('/api/dict/items', params={'dictType': 'order_status'}, json={
+        'itemKey': 'PAID', 'itemLabel': '重复'}, headers=auth)
+    assert duplicate_item.status_code == 409 and duplicate_item.json()['message'] == '字典项已存在: PAID'
+    assert client.post('/api/dict/items', params={'dictType': 'refund_reason'}, json={
+        'itemKey': 'BROKEN', 'itemLabel': '破损'}, headers=auth).status_code == 200
+    assert client.post('/api/dict/items', params={'dictType': 'refund_reason'}, json={
+        'itemKey': 'BROKEN', 'itemLabel': '重复'}, headers=auth).status_code == 409
+
+    items = client.get('/api/dict/items', params={'dictType': 'order_status'}, headers=auth).json()['data']
+    assert [row['itemKey'] for row in items] == ['CREATED', 'PAID', 'CANCELLED']
+    assert [row['sort'] for row in items] == [5, 10, 20] and items[0]['enabled'] is True
+    assert items[2]['enabled'] is False and items[0]['dictType'] == 'order_status'
+    assert client.get('/api/dict/items', params={'dictType': 'no_such'}, headers=auth).json()['data'] == []
+    type_with_items = client.get('/api/dict/types', headers=auth).json()['data']
+    assert type_with_items[0]['itemCount'] == 3 and type_with_items[1]['itemCount'] == 1
+
+    options = client.get('/api/dict/options/order_status', headers=agent_auth).json()['data']
+    assert options == [{'value': 'CREATED', 'label': '待支付'}, {'value': 'PAID', 'label': '已支付'}]
+    assert client.get('/api/dict/options/refund_reason', headers=agent_auth).json()['data'] == []
+    assert client.get('/api/dict/options/no_such', headers=agent_auth).json()['data'] == []
+
+    paid_id = items[1]['id']
+    created_id = items[0]['id']
+    assert client.put('/api/dict/items/9999', json={'itemKey': 'X', 'itemLabel': 'X'},
+                      headers=auth).status_code == 404
+    conflict = client.put(f'/api/dict/items/{paid_id}', json={'itemKey': 'CREATED', 'itemLabel': '重复'},
+                          headers=auth)
+    assert conflict.status_code == 409 and conflict.json()['message'] == '字典项已存在: CREATED'
+    assert client.put(f'/api/dict/items/{paid_id}', json={
+        'itemKey': 'PAID', 'itemLabel': '已付款', 'sort': 1, 'enabled': False, 'remark': '关闭支付'},
+        headers=auth).status_code == 200
+    updated = client.get('/api/dict/items', params={'dictType': 'order_status'}, headers=auth).json()['data']
+    assert [row['itemKey'] for row in updated] == ['PAID', 'CREATED', 'CANCELLED']
+    assert updated[0]['itemLabel'] == '已付款' and updated[0]['sort'] == 1
+    assert updated[0]['enabled'] is False and updated[0]['remark'] == '关闭支付'
+    assert client.put(f'/api/dict/items/{paid_id}', json={
+        'itemKey': 'PAID', 'itemLabel': '已付款'}, headers=auth).status_code == 200
+    kept = [row for row in client.get('/api/dict/items', params={'dictType': 'order_status'},
+                                      headers=auth).json()['data'] if row['id'] == paid_id][0]
+    assert kept['sort'] == 1 and kept['enabled'] is False
+
+    assert client.delete(f'/api/dict/types/{other_type_id}', headers=auth).status_code == 409
+    assert client.delete('/api/dict/types/9999', headers=auth).status_code == 404
+    assert client.delete(f'/api/dict/items/{created_id}', headers=agent_auth).status_code == 403
+    assert client.delete('/api/dict/items/9999', headers=auth).status_code == 404
+    for row in client.get('/api/dict/items', params={'dictType': 'refund_reason'}, headers=auth).json()['data']:
+        assert client.delete(f"/api/dict/items/{row['id']}", headers=auth).status_code == 200
+    assert client.delete(f'/api/dict/types/{other_type_id}', headers=auth).status_code == 200
+    assert client.delete(f'/api/dict/items/{created_id}', headers=auth).status_code == 200
+
+    menu = client.get('/api/menu/routes', headers=auth).json()['data']
+    dict_menu = [child for group in menu for child in group['children']
+                 if child['path'] == '/system/dict']
+    assert len(dict_menu) == 1 and dict_menu[0]['name'] == '字典管理'
+    agent_menu = client.get('/api/menu/routes', headers=agent_auth).json()['data']
+    assert all(child['path'] != '/system/dict' for group in agent_menu for child in group['children'])
