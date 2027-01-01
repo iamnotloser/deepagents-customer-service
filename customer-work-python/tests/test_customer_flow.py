@@ -1992,6 +1992,7 @@ def test_deep_agent_registers_authenticated_progress_tool(client, monkeypatch):
 
     def fake_create(**kwargs):
         captured['tools'] = kwargs['tools']
+        captured['system_prompt'] = kwargs['system_prompt']
         return FakeAgent()
 
     monkeypatch.setattr(agent, 'create_deep_agent', fake_create)
@@ -2002,6 +2003,8 @@ def test_deep_agent_registers_authenticated_progress_tool(client, monkeypatch):
     assert 'query_order_logistics' in [item.name for item in captured['tools']]
     assert 'query_my_order' in [item.name for item in captured['tools']]
     assert 'query_complaint' in [item.name for item in captured['tools']]
+    assert {'query_product', 'recommend_products', 'check_product_stock', 'query_product_promotions'} <= {item.name for item in captured['tools']}
+    assert '订单、商品和知识库均为演示数据' in captured['system_prompt']
     assert 'file_complaint' not in [item.name for item in captured['tools']]
     assert captured['history'][0]['content'] == '进度如何'
 
@@ -2512,6 +2515,81 @@ def test_admin_semantic_cache_board_scopes_and_eviction(client):
     assert any(child['path'] == '/ops/semantic-cache' for group in menu for child in group['children'])
     menu = client.get('/api/menu/routes', headers=agent_auth).json()['data']
     assert all(child['path'] != '/ops/semantic-cache' for group in menu for child in group['children'])
+
+
+def test_demo_product_seed_is_repeatable_and_does_not_overwrite(client):
+    import runpy
+    from app.models import Product
+    runpy.run_module('scripts.seed_demo', run_name='__main__')
+    with SessionLocal() as db:
+        product = db.get(Product, 'DEMO-P01')
+        assert product and product.stock == 12
+        product.stock = 4
+        db.commit()
+    runpy.run_module('scripts.seed_demo', run_name='__main__')
+    with SessionLocal() as db:
+        assert db.get(Product, 'DEMO-P01').stock == 4
+        assert db.query(Product).count() == 2
+
+
+def test_demo_product_tools_query_recommend_stock_and_promotions(client, monkeypatch):
+    import json
+    from decimal import Decimal
+    from app import product_tools
+    from app.models import Product
+    with SessionLocal() as db:
+        db.add_all([
+            Product(id='P-1', name='演示耳机', category='耳机', price=Decimal('99.50'), stock=3,
+                    description='演示描述', promotion=None, status='ON_SALE'),
+            Product(id='P-2', name='下架耳机', category='耳机', price=Decimal('20.00'), stock=0,
+                    description='停用', promotion='旧活动', status='OFF_SALE'),
+            Product(id='P-3', name='演示耳机', category='耳机', price=Decimal('10.00'), stock=1,
+                    description='重复名称', promotion=None, status='ON_SALE'),
+        ])
+        db.commit()
+    detail = json.loads(product_tools.query_product.invoke({'product_id': 'P-1'}))
+    assert detail['price'] == '99.50' and detail['description'] == '演示描述' and '演示' in detail['note']
+    assert '不唯一' in product_tools.query_product.invoke({'product_id': '演示耳机'})
+    assert 'error' in json.loads(product_tools.query_product.invoke({'product_id': 'missing'}))
+    assert json.loads(product_tools.check_product_stock.invoke({'product_id': 'P-1'}))['stock'] == 3
+    assert json.loads(product_tools.query_product_promotions.invoke({'product_id': 'P-1'}))['promotion'] is None
+    found = json.loads(product_tools.recommend_products.invoke({'keyword': '耳机'}))
+    assert [p['productId'] for p in found['items']] == ['P-1', 'P-3']
+    assert json.loads(product_tools.recommend_products.invoke({'keyword': '%'}))['items'] == []
+    assert 'error' in json.loads(product_tools.recommend_products.invoke({'keyword': 'x\ud800'}))
+    monkeypatch.setattr(product_tools, 'SessionLocal', lambda: (_ for _ in ()).throw(SQLAlchemyError('secret SQL')))
+    failure = product_tools.query_product.invoke({'product_id': 'P-1'})
+    assert '暂时不可用' in failure and 'secret SQL' not in failure
+
+
+def test_chat_agent_can_query_demo_product(client, monkeypatch):
+    import json
+    from decimal import Decimal
+    from types import SimpleNamespace
+    from app.models import Product
+    owner = signup(client, 'product-chat')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    with SessionLocal() as db:
+        db.add(Product(id='P-chat', name='演示耳机', category='耳机', price=Decimal('59.90'), stock=2,
+                       description='演示介绍', promotion=None, status='ON_SALE'))
+        db.commit()
+    captured = {}
+    monkeypatch.setattr(agent, 'answer', ORIGINAL_AGENT_ANSWER)
+    monkeypatch.setattr(agent, 'settings', SimpleNamespace(model_base_url='https://example.invalid/v1',
+                                                            model='test-model', model_api_key='test-only-key'))
+    monkeypatch.setattr(agent, 'ChatOpenAI', lambda **kwargs: object())
+    class FakeAgent:
+        async def ainvoke(self, data, config):
+            query = next(item for item in captured['tools'] if item.name == 'query_product')
+            captured['result'] = json.loads(query.invoke({'product_id': 'P-chat'}))
+            return {'messages': [SimpleNamespace(type='ai', tool_calls=[], text='这是演示商品。')]}
+    def fake_create(**kwargs):
+        captured['tools'] = kwargs['tools']
+        return FakeAgent()
+    monkeypatch.setattr(agent, 'create_deep_agent', fake_create)
+    _, bot_id = chat_exchange(client, owner, session['sessionId'], 'product-chat-msg', 'P-chat 是什么商品')
+    assert bot_id and captured['result']['price'] == '59.90'
+    assert '演示' in captured['result']['note']
 
 
 def test_chat_agent_can_file_complaint_with_trusted_context(client, monkeypatch):

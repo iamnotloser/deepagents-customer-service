@@ -1,4 +1,6 @@
-from sqlalchemy import BigInteger, ForeignKey, Integer, String, Text, UniqueConstraint
+from decimal import Decimal
+
+from sqlalchemy import BigInteger, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -121,6 +123,19 @@ class Complaint(Base):
     handled_at_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     handled_by: Mapped[str | None] = mapped_column(String(40), nullable=True)
     resolution: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class Product(Base):
+    """Local demonstration catalog; inventory and promotion are not live commerce data."""
+    __tablename__ = 'demo_products'
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    category: Mapped[str] = mapped_column(String(100))
+    price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    stock: Mapped[int] = mapped_column(Integer)
+    description: Mapped[str] = mapped_column(Text)
+    promotion: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), index=True)
 
 
 class Knowledge(Base):
