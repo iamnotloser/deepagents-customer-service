@@ -20,4 +20,10 @@ dist/
 
 # 密钥与本地环境配置（示例文件 *.example 会保留）
 .env
-.mysql.env
+.env.*
+!.env.example
+!.env.*.example
+!/customer-work-python/frontend/.env.development
+!/customer-work-python/admin-frontend/.env.development
+.mysql.env*
+!.mysql.env.example
