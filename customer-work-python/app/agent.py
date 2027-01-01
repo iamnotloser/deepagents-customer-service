@@ -1,5 +1,7 @@
 """Deep Agent integration. Tools derive identity from the authenticated request."""
+import asyncio
 import json
+import httpx
 
 from deepagents import create_deep_agent
 from langchain_core.tools import tool
@@ -20,6 +22,8 @@ from .presentation import order_view
 from .product_tools import CATALOG_TOOLS
 from .prompt_versions import record_prompt_version
 from .subject_quota import QuotaSubject
+from .runtime_config import resolve
+from .model_endpoints import check_destination
 
 SYSTEM_PROMPT = ('你是中文客服助手。请根据工具返回的事实回答，资料不足时明确说明。'
                  '不要编造订单、退款、物流或商品结果。当前订单、商品和知识库均为演示数据，会员数据也仅供演示。'
@@ -29,9 +33,10 @@ SYSTEM_PROMPT = ('你是中文客服助手。请根据工具返回的事实回�
 
 async def answer(user_id: str, history: list[dict], session_id: str = '', message_id: str = '',
                  user_token: str = '') -> str:
-    if not settings.model_base_url or not settings.model or not settings.model_api_key:
-        raise RuntimeError('尚未配置模型接口地址、模型名称或 API Key')
-    record_prompt_version(SYSTEM_PROMPT)
+    runtime = resolve(settings, SYSTEM_PROMPT)
+    if runtime.managed:
+        await asyncio.wait_for(asyncio.to_thread(check_destination, runtime.base_url), timeout=5)
+    record_prompt_version(runtime.system_prompt)
 
     @tool
     def get_my_orders() -> str:
@@ -50,30 +55,34 @@ async def answer(user_id: str, history: list[dict], session_id: str = '', messag
             entries = memory_store.list(db, user_id, 20)
             return json.dumps([e.content for e in entries], ensure_ascii=False)
 
-    model = ChatOpenAI(model=settings.model, base_url=settings.model_base_url,
-                       api_key=settings.model_api_key, timeout=45, max_retries=1)
-    tools = [get_my_orders, search_faq, recall_my_preferences, customer_progress_tool(user_id),
-             customer_price_protection_tool(user_id), customer_logistics_tool(user_id), customer_order_tool(user_id),
-             customer_complaint_query_tool(user_id)]
-    tools.extend(CATALOG_TOOLS)
-    tools.extend(membership_tools(user_id))
-    if session_id and message_id and user_token:
-        tools.extend(customer_application_tools(user_id, session_id, message_id, user_token))
-        tools.append(customer_complaint_submit_tool(user_id, session_id, message_id, user_token))
-    agent = create_deep_agent(
-        model=model,
-        tools=tools,
-        system_prompt=SYSTEM_PROMPT,
-    )
-    config = {'recursion_limit': 20}
-    if session_id and message_id and user_token:
-        config['callbacks'] = [ModelCallRecorder(session_id, message_id, settings.model,
-                                                 QuotaSubject.user(user_id))]
-    result = await agent.ainvoke({'messages': history}, config=config)
-    final = result['messages'][-1]
-    if getattr(final, 'type', '') != 'ai' or getattr(final, 'tool_calls', None):
-        raise RuntimeError('模型未产生可展示的最终回复')
-    text = final.text
-    if not isinstance(text, str) or not text.strip():
-        raise RuntimeError('模型返回空回复')
-    return text
+    parameters = {key: value for key, value in {'temperature': runtime.temperature,
+        'top_p': runtime.top_p, 'max_tokens': runtime.max_tokens}.items() if value is not None}
+    async with httpx.AsyncClient(follow_redirects=False, trust_env=False, timeout=45) as http_client:
+        model = ChatOpenAI(model=runtime.model, base_url=runtime.base_url,
+                           api_key=runtime.api_key, timeout=45, max_retries=1,
+                           http_async_client=http_client, **parameters)
+        tools = [get_my_orders, search_faq, recall_my_preferences, customer_progress_tool(user_id),
+                 customer_price_protection_tool(user_id), customer_logistics_tool(user_id), customer_order_tool(user_id),
+                 customer_complaint_query_tool(user_id)]
+        tools.extend(CATALOG_TOOLS)
+        tools.extend(membership_tools(user_id))
+        if session_id and message_id and user_token:
+            tools.extend(customer_application_tools(user_id, session_id, message_id, user_token))
+            tools.append(customer_complaint_submit_tool(user_id, session_id, message_id, user_token))
+        agent = create_deep_agent(
+            model=model,
+            tools=tools,
+            system_prompt=runtime.system_prompt,
+        )
+        config = {'recursion_limit': runtime.recursion_limit}
+        if session_id and message_id and user_token:
+            config['callbacks'] = [ModelCallRecorder(session_id, message_id, runtime.model,
+                                                     QuotaSubject.user(user_id))]
+        result = await agent.ainvoke({'messages': history}, config=config)
+        final = result['messages'][-1]
+        if getattr(final, 'type', '') != 'ai' or getattr(final, 'tool_calls', None):
+            raise RuntimeError('模型未产生可展示的最终回复')
+        text = final.text
+        if not isinstance(text, str) or not text.strip():
+            raise RuntimeError('模型返回空回复')
+        return text

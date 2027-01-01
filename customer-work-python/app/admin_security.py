@@ -26,7 +26,7 @@ ROLE_PERMISSIONS = {
                         'rate-limit-rule:view', 'rate-limit-rule:add', 'rate-limit-rule:edit',
                         'rate-limit-rule:delete', 'subject-quota:view', 'subject-quota:level-edit',
                         'subject-quota:user-edit', 'login-image:view', 'login-image:add',
-                        'login-image:edit', 'login-image:delete'}),
+                        'login-image:edit', 'login-image:delete', 'model:view', 'model:edit', 'agent:view', 'agent:edit', 'python-runtime-config:view'}),
     'AGENT': frozenset({'ticket:read', 'ticket:write', 'refund:read', 'user-ticket:view',
                         'user-ticket:claim', 'user-ticket:reply', 'user-ticket:edit',
                         'user-ticket:transfer', 'user-ticket:resolve', 'after-sales:view', 'user-order:view'}),

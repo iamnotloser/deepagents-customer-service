@@ -21,10 +21,18 @@ export const staticRouteComponents: Record<string, () => Promise<Component>> = {
   '/system/billing': () => import('@/views/system/BillingManage.vue'),
   '/system/config-version': () => import('@/views/system/ConfigVersionManage.vue'),
   '/system/slo': () => import('@/views/system/SloManage.vue'),
-  '/aiconfig/model': () => import('@/views/aiconfig/ModelManage.vue'),
+  '/aiconfig/model': async () => {
+    const { useAuthStore } = await import('@/store/auth')
+    return useAuthStore().hasPermission('python-runtime-config:view')
+      ? import('@/views/aiconfig/PythonModelManage.vue') : import('@/views/aiconfig/ModelManage.vue')
+  },
   '/aiconfig/mcp': () => import('@/views/aiconfig/McpManage.vue'),
   '/aiconfig/skill': () => import('@/views/aiconfig/SkillManage.vue'),
-  '/aiconfig/agent': () => import('@/views/aiconfig/AgentManage.vue'),
+  '/aiconfig/agent': async () => {
+    const { useAuthStore } = await import('@/store/auth')
+    return useAuthStore().hasPermission('python-runtime-config:view')
+      ? import('@/views/aiconfig/PythonAgentManage.vue') : import('@/views/aiconfig/AgentManage.vue')
+  },
   '/aiconfig/system-tool': () => import('@/views/aiconfig/SystemToolManage.vue'),
   '/aiconfig/knowledge-base': () => import('@/views/aiconfig/KnowledgeBaseManage.vue'),
   '/aiconfig/local-faq': () => import('@/views/aiconfig/LocalFaqManage.vue'),

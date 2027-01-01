@@ -1,10 +1,65 @@
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, Boolean, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, Float, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.dialects.mysql import LONGTEXT
 
 from .db import Base
+
+
+class ModelDeployment(Base):
+    __tablename__ = 'model_deployments'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    deployment_code: Mapped[str] = mapped_column(String(80), unique=True)
+    model_name: Mapped[str] = mapped_column(String(120))
+    model_key: Mapped[str] = mapped_column(String(128))
+    base_url: Mapped[str] = mapped_column(String(512))
+    credential_source: Mapped[str] = mapped_column(String(16))
+    credential_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    test_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    test_time_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+    updated_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class AgentDefinition(Base):
+    __tablename__ = 'agent_definitions'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    agent_code: Mapped[str] = mapped_column(String(80), unique=True)
+    agent_name: Mapped[str] = mapped_column(String(120))
+    model_id: Mapped[int] = mapped_column(ForeignKey('model_deployments.id'))
+    system_prompt: Mapped[str] = mapped_column(Text)
+    temperature: Mapped[float | None] = mapped_column(Float(53), nullable=True)
+    top_p: Mapped[float | None] = mapped_column(Float(53), nullable=True)
+    max_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    recursion_limit: Mapped[int] = mapped_column(Integer, default=20)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+    updated_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class RuntimeSelection(Base):
+    """Singleton also serializes model/agent mutations across operators and processes."""
+    __tablename__ = 'runtime_selection'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    default_model_id: Mapped[int | None] = mapped_column(ForeignKey('model_deployments.id'), nullable=True)
+    default_agent_id: Mapped[int | None] = mapped_column(ForeignKey('agent_definitions.id'), nullable=True)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class RuntimeConfigEvent(Base):
+    __tablename__ = 'runtime_config_events'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    actor_id: Mapped[str] = mapped_column(String(40))
+    resource_type: Mapped[str] = mapped_column(String(16))
+    resource_id: Mapped[int] = mapped_column(Integer)
+    action: Mapped[str] = mapped_column(String(24))
+    revision: Mapped[int] = mapped_column(Integer)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
 
 
 class User(Base):

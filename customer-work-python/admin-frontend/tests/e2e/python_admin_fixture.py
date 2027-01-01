@@ -1,5 +1,6 @@
 """Isolated local backend for the browser integration test; never opens the user's database."""
 import os
+import base64
 import json
 from pathlib import Path
 import sys
@@ -10,10 +11,13 @@ sys.path.insert(0, str(project))
 port = int(os.environ['TEST_ADMIN_PORT'])
 os.environ['DATABASE_URL'] = 'sqlite:///' + Path(os.environ['TEST_ADMIN_DB']).as_posix()
 os.environ['JWT_SECRET'] = 'isolated-browser-test-secret-at-least-32-bytes'
+os.environ['MODEL_CONFIG_ENCRYPTION_KEY'] = base64.urlsafe_b64encode(os.urandom(32)).decode()
 os.environ['AGENT_WS_URL'] = f'ws://127.0.0.1:{port}/ws/agent'
 
 import uvicorn
-from app import admin_captcha
+from app import admin_captcha, admin_runtime
+from app.config import settings
+from app.runtime_config import resolve
 from app.db import Base, SessionLocal, engine
 from app.main import app
 from app.faq_recall import search_faq
@@ -113,5 +117,14 @@ with SessionLocal() as db:
 @app.get('/__test/faq-search')
 def test_faq_search(q: str):
     return json.loads(search_faq.invoke({'query': q}))
+
+# No real provider requests or paid traffic in the browser suite.
+admin_runtime.probe = lambda *_args: True
+
+@app.get('/__test/runtime')
+def test_runtime():
+    selected = resolve(settings, SYSTEM_PROMPT)
+    return {'model': selected.model, 'prompt': selected.system_prompt, 'temperature': selected.temperature,
+            'maxTokens': selected.max_tokens, 'recursionLimit': selected.recursion_limit}
 
 uvicorn.run(app, host='127.0.0.1', port=port, log_level='warning')

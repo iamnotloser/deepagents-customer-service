@@ -231,6 +231,15 @@ def menu_routes(account: AdminAccount = Depends(current_admin)):
         groups.append({'id': 160, 'name': '内容风控', 'path': None, 'icon': 'Warning',
                        'iconType': 'library', 'permCode': 'contentguard', 'sort': 4, 'agentCode': None,
                        'capabilities': None, 'dynamic': False, 'children': children})
+    if 'model:view' in permissions or 'agent:view' in permissions:
+        children = []
+        for index, (kind, name, icon) in enumerate((('model', '模型管理', 'Connection'), ('agent', '智能体管理', 'Cpu'))):
+            if kind + ':view' in permissions:
+                children.append({'id': 171 + index, 'name': name, 'path': '/aiconfig/' + kind,
+                    'icon': icon, 'iconType': 'library', 'permCode': kind, 'sort': index + 1,
+                    'agentCode': None, 'capabilities': None, 'dynamic': False, 'children': []})
+        groups.append({'id': 170, 'name': '智能体构建', 'path': None, 'icon': 'Cpu', 'iconType': 'library',
+            'permCode': 'aiconfig', 'sort': 5, 'agentCode': None, 'capabilities': None, 'dynamic': False, 'children': children})
     return result(groups)
 
 
