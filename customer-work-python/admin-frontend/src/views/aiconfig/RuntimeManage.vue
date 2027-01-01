@@ -8,7 +8,7 @@ import { useAuthSubmissionScope } from '@/composables/useAuthSubmissionScope'
 import { useAuthStore } from '@/store/auth'
 import { request } from '@/api/request'
 import { emptyRuntimeForm, getSelection, pageRuntime, runtimeEditForm, runtimePayload,
-  type ConfigEvent, type RuntimeForm, type RuntimeItem, type RuntimeKind, type Selection } from '@/api/runtimeConfig'
+  type ConfigEvent, type SkillOption, type RuntimeForm, type RuntimeItem, type RuntimeKind, type Selection } from '@/api/runtimeConfig'
 import type { PageQuery } from '@/types/api'
 
 const props = defineProps<{ kind: RuntimeKind }>()
@@ -21,6 +21,7 @@ const selection = ref<Selection>()
 const selectionError = ref('')
 const modelOptions = ref<RuntimeItem[]>([])
 const mcpOptions = ref<{ id: number; mcpName: string; status: number; approvedTools: string[] }[]>([])
+const skillOptions = ref<SkillOption[]>([])
 const draftSource = ref<RuntimeItem>()
 const draftOpenSeq = ref(0)
 const publications = ref<{ id: number; publishedRevision: number; configuration: unknown; publishedAtMs: number }[]>([])
@@ -54,9 +55,10 @@ async function loadContext() {
   catch { if (isCurrent()) selectionError.value = '运行配置加载失败，请刷新重试' }
   if (!isModel.value) {
     try {
-      const [options, mcps] = await Promise.all([request<RuntimeItem[]>({ url: '/aiconfig/model-options', method: 'get' }),
-        request<typeof mcpOptions.value>({ url: '/aiconfig/mcp-options', method: 'get' })])
-      if (isCurrent()) { modelOptions.value = options; mcpOptions.value = mcps; optionsError.value = '' }
+      const [options, mcps, skills] = await Promise.all([request<RuntimeItem[]>({ url: '/aiconfig/model-options', method: 'get' }),
+        request<typeof mcpOptions.value>({ url: '/aiconfig/mcp-options', method: 'get' }),
+        request<SkillOption[]>({ url: '/aiconfig/skill-options', method: 'get' })])
+      if (isCurrent()) { modelOptions.value = options; mcpOptions.value = mcps; skillOptions.value = skills; optionsError.value = '' }
     } catch { if (isCurrent()) optionsError.value = '模型选项加载失败，请刷新重试' }
   }
 }
@@ -110,7 +112,7 @@ function openDraft(row: RuntimeItem) { draftSource.value = row; draftOpenSeq.val
 watch(dialogVisible, (open) => { if (!open) form.apiKey = '' })
 watch([() => auth.token, () => auth.loginGeneration, () => auth.permissions.join('\0')], () => {
   form.apiKey = ''; eventsVisible.value = false; events.value = []; selection.value = undefined
-  modelOptions.value = []; mcpOptions.value = []; publications.value = []; publicationsVisible.value = false; actionMessage.value = ''; actionBusy.value = false
+  modelOptions.value = []; mcpOptions.value = []; skillOptions.value = []; publications.value = []; publicationsVisible.value = false; actionMessage.value = ''; actionBusy.value = false
 })
 onMounted(refresh)
 </script>
@@ -144,6 +146,7 @@ onMounted(refresh)
         <el-table-column :prop="isModel ? 'deploymentCode' : 'agentCode'" label="编码" min-width="140" />
         <el-table-column :prop="isModel ? 'model' : 'modelName'" :label="isModel ? '接口模型名' : '绑定模型'" min-width="140" />
         <el-table-column v-if="isModel" prop="baseUrl" label="API 地址" min-width="190" show-overflow-tooltip />
+        <el-table-column v-if="!isModel" label="固定 Skill 版本" min-width="180"><template #default="{ row }: { row: RuntimeItem }"><span v-if="!row.skillBindings?.length">未绑定</span><el-tag v-for="skill in row.skillBindings" :key="skill.id">{{ skill.skillCode }} v{{ skill.versionNo }}</el-tag></template></el-table-column>
         <el-table-column v-if="isModel" label="密钥来源" min-width="110"><template #default="{ row }">{{ row.credentialSource === 'ENV' ? '环境变量' : '加密存储' }}</template></el-table-column>
         <el-table-column label="状态" width="110"><template #default="{ row }"><el-tag :type="row.status ? 'success' : 'info'">{{ row.status ? '启用' : '停用' }}</el-tag><el-tag v-if="row.isDefault">默认</el-tag></template></el-table-column>
         <el-table-column v-if="isModel" label="连接测试" min-width="135"><template #default="{ row }">{{ row.testStatus === 'PASS' ? '通过' : row.testStatus === 'FAIL' ? '失败' : '未测试' }}<span v-if="row.latencyMs != null"> · {{ row.latencyMs }}ms</span></template></el-table-column>
@@ -173,6 +176,7 @@ onMounted(refresh)
           <el-form-item label="智能体编码" prop="agentCode" :rules="[{ required: true, pattern: /^[a-zA-Z0-9_-]+$/, message: '使用字母、数字、下划线或连字符' }]"><el-input v-model="form.agentCode" maxlength="80" /></el-form-item>
           <el-form-item label="绑定模型" prop="modelId" :rules="[{ required: true, message: '请选择模型' }]"><el-select v-model="form.modelId" filterable placeholder="请先在模型管理中创建模型"><el-option v-for="model in modelOptions" :key="model.id" :value="model.id" :label="`${model.modelName}${model.status ? '' : '（停用）'}`" :disabled="!model.status" /></el-select></el-form-item>
           <el-form-item label="MCP 工具绑定"><el-select v-model="form.mcpIds" multiple filterable clearable placeholder="先采集并批准 MCP 工具"><el-option v-for="mcp in mcpOptions" :key="mcp.id" :value="mcp.id" :label="`${mcp.mcpName}（${mcp.approvedTools.length} 个只读工具）`" :disabled="!mcp.status || !mcp.approvedTools.length" /></el-select></el-form-item>
+          <el-form-item label="Skill 绑定"><el-select v-model="form.skillIds" multiple filterable clearable :multiple-limit="8" placeholder="保存时固定当前版本"><el-option v-for="skill in skillOptions" :key="skill.id" :value="skill.id" :label="`${skill.skillName} · ${skill.skillCode} v${skill.versionNo}`" :disabled="!skill.status || !skill.currentVersionId" /></el-select></el-form-item>
           <el-form-item label="补充系统指令"><el-input v-model="form.systemPrompt" type="textarea" :rows="5" maxlength="12000" show-word-limit placeholder="补充客服口吻、业务说明等；基础客服事实约束和工具权限仍会保留" /></el-form-item>
           <div class="parameters">
             <el-form-item label="Temperature（可留空）"><el-input-number v-model="form.temperature" :min="0" :max="2" :step="0.1" /></el-form-item>
@@ -180,7 +184,7 @@ onMounted(refresh)
             <el-form-item label="最大输出 Token（可留空）"><el-input-number v-model="form.maxTokens" :min="1" :max="131072" :precision="0" /></el-form-item>
             <el-form-item label="执行递归上限"><el-input-number v-model="form.maxIters" :min="2" :max="100" :precision="0" /></el-form-item>
           </div>
-          <p class="hint">参数留空时使用接口默认值。模型须支持工具调用；递归上限限制执行步数，不等同于业务任务数。MCP 仅执行已批准的只读工具，连接或契约变化后需重新绑定；子智能体和渠道绑定待实现。</p>
+          <p class="hint">参数留空时使用接口默认值。模型须支持工具调用；递归上限限制执行步数，不等同于业务任务数。MCP 仅执行已批准的只读工具，连接或契约变化后需重新绑定；Skill 使用固定版本并按需读取，附属脚本不会自动执行。子智能体和渠道绑定待实现。</p>
         </template>
         <el-form-item label="启用"><el-switch v-model="form.status" :active-value="1" :inactive-value="0" /></el-form-item>
         <p class="hint">保存不会自动切换默认客服。若正在使用此配置，修改将影响下一次提问。</p>

@@ -2,7 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import { request } from '@/api/request'
-import { emptyRuntimeForm, runtimeEditForm, runtimePayload, type RuntimeItem } from '@/api/runtimeConfig'
+import { emptyRuntimeForm, runtimeEditForm, runtimePayload, type RuntimeItem, type SkillOption } from '@/api/runtimeConfig'
 import { useAuthStore } from '@/store/auth'
 import { useAuthSubmissionScope } from '@/composables/useAuthSubmissionScope'
 
@@ -22,6 +22,7 @@ const version = ref(0)
 const target = ref<number | null>(null)
 const baseRevision = ref<number | null>(null)
 const models = ref<RuntimeItem[]>([])
+const skills = ref<SkillOption[]>([])
 const mcps = ref<McpOption[]>([])
 const optionsError = ref('')
 const saved = ref('')
@@ -46,12 +47,13 @@ async function loadOptions() {
   const current = editorScope()
   optionsError.value = ''
   try {
-    const [modelOptions, mcpOptions] = await Promise.all([
+    const [modelOptions, mcpOptions, skillOptions] = await Promise.all([
       request<RuntimeItem[]>({ url: '/aiconfig/model-options', method: 'get' }),
       request<McpOption[]>({ url: '/aiconfig/mcp-options', method: 'get' }),
+      request<SkillOption[]>({ url: '/aiconfig/skill-options', method: 'get' }),
     ])
-    if (current()) { models.value = modelOptions; mcps.value = mcpOptions }
-  } catch { if (current()) optionsError.value = '模型或 MCP 选项加载失败，请重试' }
+    if (current()) { models.value = modelOptions; mcps.value = mcpOptions; skills.value = skillOptions }
+  } catch { if (current()) optionsError.value = '模型、MCP 或 Skill 选项加载失败，请重试' }
 }
 function begin(source?: RuntimeItem, draft?: Draft) {
   editorEpoch++
@@ -128,7 +130,7 @@ watch(visible, value => { if (!value) { editorEpoch++; busy.value = false } })
 watch(listVisible, value => { if (!value) { listEpoch++; listBusy.value = listLoading.value = false } })
 watch([() => auth.token, () => auth.loginGeneration, () => auth.permissions.join('\0')], () => {
   editorEpoch++; listEpoch++; visible.value = listVisible.value = busy.value = false
-  Object.assign(form, emptyRuntimeForm()); drafts.value = []; models.value = []; mcps.value = []
+  Object.assign(form, emptyRuntimeForm()); drafts.value = []; models.value = []; mcps.value = []; skills.value = []
 })
 </script>
 
@@ -145,6 +147,7 @@ watch([() => auth.token, () => auth.loginGeneration, () => auth.permissions.join
       <el-form-item label="智能体编码" prop="agentCode" :rules="[{ required: true, pattern: /^[a-zA-Z0-9_-]+$/, message: '发布前请填写字母、数字、下划线或连字符编码' }]"><el-input v-model="form.agentCode" maxlength="80" /></el-form-item>
       <el-form-item label="绑定模型" prop="modelId" :rules="[{ required: true, message: '发布前请选择模型' }]"><el-select v-model="form.modelId" filterable><el-option v-for="model in models" :key="model.id" :value="model.id" :label="model.modelName" :disabled="!model.status" /></el-select></el-form-item>
       <el-form-item label="MCP 工具绑定"><el-select v-model="form.mcpIds" multiple filterable clearable placeholder="可选，先在 MCP 工具管理中采集并批准"><el-option v-for="mcp in mcps" :key="mcp.id" :value="mcp.id" :label="`${mcp.mcpName}（${mcp.approvedTools.length} 个只读工具）`" :disabled="!mcp.status || !mcp.approvedTools.length" /></el-select></el-form-item>
+      <el-form-item label="Skill 绑定"><el-select v-model="form.skillIds" multiple filterable clearable :multiple-limit="8" placeholder="发布时固定当前版本"><el-option v-for="skill in skills" :key="skill.id" :value="skill.id" :label="`${skill.skillName} · ${skill.skillCode} v${skill.versionNo}`" :disabled="!skill.status || !skill.currentVersionId" /></el-select></el-form-item>
       <el-form-item label="补充系统指令"><el-input v-model="form.systemPrompt" type="textarea" :rows="5" maxlength="12000" /></el-form-item>
       <div class="parameters"><el-form-item label="Temperature（可留空）"><el-input-number v-model="form.temperature" :min="0" :max="2" :step="0.1" /></el-form-item>
         <el-form-item label="Top P（可留空）"><el-input-number v-model="form.topP" :min="0" :max="1" :step="0.1" /></el-form-item>
@@ -152,7 +155,7 @@ watch([() => auth.token, () => auth.loginGeneration, () => auth.permissions.join
         <el-form-item label="执行递归上限"><el-input-number v-model="form.maxIters" :min="2" :max="100" :precision="0" /></el-form-item></div>
       <el-form-item label="启用"><el-switch v-model="form.status" :active-value="1" :inactive-value="0" /></el-form-item>
     </el-form>
-    <p class="hint">可保存未填写完的草稿。发布前请先保存最新修改；发布会校验正式版本及绑定资源，不会自动设为默认客服。若该智能体已是默认客服，将从下次提问使用新配置。</p>
+    <p class="hint">可保存未填写完的草稿。发布前请先保存最新修改；发布会校验正式版本及绑定资源，并固定 Skill 的当前版本，不会自动设为默认客服。若该智能体已是默认客服，将从下次提问使用新配置。</p>
     <template #footer><el-button :disabled="busy" @click="visible = false">关闭</el-button><el-button :loading="busy" @click="save">保存草稿</el-button>
       <el-button type="primary" :loading="busy" :disabled="!version || dirty || !!optionsError" @click="publish">发布草稿</el-button></template>
   </el-dialog>

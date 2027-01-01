@@ -46,6 +46,7 @@ class AgentInput(BaseModel):
     temperature: float | None = Field(default=None, ge=0, le=2)
     topP: float | None = Field(default=None, ge=0, le=1)
     maxTokens: int | None = Field(default=None, ge=1, le=131072)
+    skillIds: list[int] = Field(default_factory=list, max_length=8)
     mcpIds: list[int] = Field(default_factory=list, max_length=8)
     maxIters: int = Field(default=20, ge=2, le=100)
     status: int = Field(default=0, ge=0, le=1)
@@ -133,6 +134,9 @@ def agent_json(row, selected, model):
         'runtimeRevision': row.revision, 'revision': row.revision,
         'mcpIds': [binding['id'] for binding in json.loads(row.mcp_bindings_json)],
         'mcpBindings': json.loads(row.mcp_bindings_json),
+        'skillIds': [binding['id'] for binding in json.loads(row.skill_bindings_json)],
+        'skillVersionIds': [binding['versionId'] for binding in json.loads(row.skill_bindings_json)],
+        'skillBindings': json.loads(row.skill_bindings_json),
         'isDefault': bool(selected and selected.default_agent_id == row.id), 'updatedAtMs': row.updated_at_ms}
 
 
@@ -383,6 +387,7 @@ def capture_mcp_bindings(db, identities):
 
 
 def agent_values(db, data):
+    from .skill_runtime import capture_bindings
     name, prompt = text(data.agentName), text(data.systemPrompt)
     if not name or len(prompt.encode('utf-8')) > 48000:
         raise HTTPException(400, '请填写名称，提示词最多 48000 字节')
@@ -392,7 +397,8 @@ def agent_values(db, data):
     return {'agent_name': name, 'agent_code': data.agentCode, 'model_id': data.modelId,
         'system_prompt': prompt, 'temperature': data.temperature, 'top_p': data.topP,
         'max_tokens': data.maxTokens, 'recursion_limit': data.maxIters, 'enabled': bool(data.status),
-        'mcp_bindings_json': capture_mcp_bindings(db, data.mcpIds)}
+        'mcp_bindings_json': capture_mcp_bindings(db, data.mcpIds),
+        'skill_bindings_json': capture_bindings(db, data.skillIds)}
 
 
 @router.post('/agent')
@@ -404,6 +410,8 @@ def create_agent(data: AgentInput, account=Depends(agent_edit), db: Session = De
         db.flush()
     except IntegrityError:
         raise HTTPException(409, '智能体编码已存在') from None
+    from .skill_runtime import replace_bindings
+    replace_bindings(db, row)
     event(db, account, 'AGENT', row, 'CREATE')
     commit(db)
     return result(agent_json(row, selected, db.get(ModelDeployment, row.model_id)))
@@ -426,6 +434,8 @@ def update_agent(identity: int, data: AgentInput, account=Depends(agent_edit), d
         setattr(row, key, value)
     row.revision += 1
     row.updated_at_ms = now_ms()
+    from .skill_runtime import replace_bindings
+    replace_bindings(db, row)
     event(db, account, 'AGENT', row, 'UPDATE')
     commit(db)
     return result(agent_json(row, selected, db.get(ModelDeployment, row.model_id)))
@@ -438,6 +448,8 @@ def delete_agent(identity: int, revision: int = Query(ge=1), account=Depends(age
     version(row, revision)
     if selected.default_agent_id == identity:
         raise HTTPException(409, '请先切换默认客服智能体或恢复环境配置')
+    from .skill_runtime import remove_bindings
+    remove_bindings(db, identity)
     event(db, account, 'AGENT', row, 'DELETE')
     db.delete(row)
     commit(db)

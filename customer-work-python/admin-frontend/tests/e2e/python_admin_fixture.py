@@ -24,6 +24,8 @@ from fastapi import Request
 from app.security import user_from_token
 from app.config import settings
 from app.runtime_config import resolve
+from app.skill_runtime import prepare_files
+from deepagents.backends.utils import file_data_to_string
 from app.db import Base, SessionLocal, engine
 from app.main import app
 from app.faq_recall import search_faq
@@ -131,7 +133,7 @@ admin_runtime.probe = lambda *_args: True
 def test_runtime():
     selected = resolve(settings, SYSTEM_PROMPT)
     return {'model': selected.model, 'prompt': selected.system_prompt, 'temperature': selected.temperature,
-            'maxTokens': selected.max_tokens, 'recursionLimit': selected.recursion_limit, 'mcpCount': len(selected.mcp_bindings)}
+            'maxTokens': selected.max_tokens, 'recursionLimit': selected.recursion_limit, 'mcpCount': len(selected.mcp_bindings), 'skillBindings': list(selected.skill_bindings)}
 
 mcp_server = FastMCP('isolated-customer-tools', stateless_http=True, json_response=True, streamable_http_path='/')
 
@@ -157,6 +159,12 @@ async def test_lifespan(application):
             yield
 
 app.router.lifespan_context = test_lifespan
+
+@app.get('/__test/skill-files')
+def test_skill_files():
+    runtime = resolve(settings, SYSTEM_PROMPT)
+    return {path: file_data_to_string(value) for path, value in prepare_files(runtime.skill_bindings).items()
+            if value['encoding'] == 'utf-8'}
 
 @app.post('/__test/mcp-execute')
 async def test_mcp_execute(request: Request):

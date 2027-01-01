@@ -3,7 +3,7 @@ from decimal import Decimal
 from sqlalchemy import (BigInteger, Boolean, Float, ForeignKey, Integer, LargeBinary, Numeric, String, Text,
                         UniqueConstraint)
 from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy.dialects.mysql import LONGTEXT
+from sqlalchemy.dialects.mysql import LONGTEXT, LONGBLOB
 
 from .db import Base
 
@@ -40,6 +40,7 @@ class AgentDefinition(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     revision: Mapped[int] = mapped_column(Integer, default=1)
     mcp_bindings_json: Mapped[str] = mapped_column(Text, default='[]')
+    skill_bindings_json: Mapped[str] = mapped_column(Text, default='[]')
     created_at_ms: Mapped[int] = mapped_column(BigInteger)
     updated_at_ms: Mapped[int] = mapped_column(BigInteger)
 
@@ -559,7 +560,7 @@ class SkillFile(Base):
     skill_id: Mapped[int] = mapped_column(ForeignKey('skills.id'), index=True)
     file_path: Mapped[str] = mapped_column(String(512))
     file_size: Mapped[int] = mapped_column(BigInteger, default=0)
-    content: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    content: Mapped[bytes | None] = mapped_column(LargeBinary().with_variant(LONGBLOB(), 'mysql'), nullable=True)
     created_at_ms: Mapped[int] = mapped_column(BigInteger)
 
 
@@ -585,9 +586,16 @@ class SkillVersionFile(Base):
     skill_version_id: Mapped[int] = mapped_column(ForeignKey('skill_versions.id'), index=True)
     file_path: Mapped[str] = mapped_column(String(512))
     file_size: Mapped[int] = mapped_column(BigInteger, default=0)
-    content: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    content: Mapped[bytes | None] = mapped_column(LargeBinary().with_variant(LONGBLOB(), 'mysql'), nullable=True)
     content_hash: Mapped[str] = mapped_column(String(64))
     created_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class AgentSkillBinding(Base):
+    __tablename__ = 'agent_skill_bindings'
+    agent_id: Mapped[int] = mapped_column(ForeignKey('agent_definitions.id'), primary_key=True)
+    skill_id: Mapped[int] = mapped_column(ForeignKey('skills.id'), primary_key=True, index=True)
+    skill_version_id: Mapped[int] = mapped_column(ForeignKey('skill_versions.id'), index=True)
 
 
 class SystemTool(Base):

@@ -23,6 +23,16 @@ describe('runtime form boundaries', () => {
     expect(payload.mcpIds).toEqual([3, 4])
     expect(runtimePayload('model', form)).not.toHaveProperty('mcpIds')
   })
+  it('keeps Skill selections independent from saved rows and request payloads', () => {
+    const row = { id: 3, revision: 2, status: 1, isDefault: true, updatedAtMs: 0, skillIds: [7] }
+    const form = runtimeEditForm(row)
+    form.skillIds.push(8)
+    expect(row.skillIds).toEqual([7])
+    const payload = runtimePayload('agent', form)
+    form.skillIds.push(9)
+    expect(payload.skillIds).toEqual([7, 8])
+    expect(runtimePayload('model', form)).not.toHaveProperty('skillIds')
+  })
   it('preserves explicit zero parameters and sends cleared parameters as null', () => {
     const form = runtimeEditForm({ id: 2, revision: 4, status: 1, isDefault: true, updatedAtMs: 0,
       agentName: '客服', agentCode: 'support', modelId: 1, temperature: 0, topP: 0, maxTokens: 100, maxIters: 30 })

@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, rmdir, unlink } from 'node:fs/promises'
+import { mkdtemp, rm, rmdir, unlink } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
 
 test('原运营后台与隔离 Python 后端完成登录、接单和回复', async ({ page }) => {
@@ -23,7 +23,7 @@ test('原运营后台与隔离 Python 后端完成登录、接单和回复', asy
   await new Promise<void>((resolveClosed) => socket.close(() => resolveClosed()))
   const backend = spawn(python, [join(process.cwd(), 'tests/e2e/python_admin_fixture.py')], {
     cwd: project,
-    env: { ...process.env, TEST_ADMIN_DB: database, TEST_ADMIN_PORT: String(port) },
+    env: { ...process.env, TEST_ADMIN_DB: database, TEST_ADMIN_PORT: String(port), SKILL_STORAGE_DIR: join(temporary, 'skills') },
     stdio: 'ignore',
   })
   const origin = `http://127.0.0.1:${port}`
@@ -129,6 +129,17 @@ test('原运营后台与隔离 Python 后端完成登录、接单和回复', asy
     await expect(page.getByRole('heading', { name: '配置操作记录' })).toBeVisible()
     await expect(page.getByText('UPDATE', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: '关闭此对话框' }).click()
+    const adminToken = await page.evaluate(() => localStorage.getItem('admin-token') || '')
+    const adminHeaders = { Authorization: adminToken, 'Content-Type': 'application/json' }
+    const skillPayload = { skillName: '联调固定技能', skillCode: 'integration-policy',
+      content: '# 售后步骤\nSKILL-PIN-V1', description: '联调售后参考', status: 1, storageTargets: ['local'],
+      files: [{ filePath: 'references/policy.txt', contentBase64: Buffer.from('SKILL-REFERENCE-V1').toString('base64') }] }
+    const createdSkill = await fetch(`${origin}/api/aiconfig/skill`, { method: 'POST', headers: adminHeaders,
+      body: JSON.stringify(skillPayload) })
+    expect(createdSkill.status).toBe(200)
+    const skillList = await (await fetch(`${origin}/api/aiconfig/skill`, { headers: adminHeaders })).json()
+    const skill = skillList.data.list.find((item: { skillCode: string }) => item.skillCode === 'integration-policy')
+    expect(skill).toBeTruthy()
     await page.goto('/aiconfig/mcp')
     await page.getByRole('button', { name: '新建 MCP', exact: true }).click()
     const mcpDialog = page.getByRole('dialog', { name: '新建 MCP', exact: true })
@@ -150,12 +161,15 @@ test('原运营后台与隔离 Python 后端完成登录、接单和回复', asy
     const draftDialog = page.getByRole('dialog', { name: '智能体草稿', exact: true })
     await draftDialog.locator('.el-form-item').filter({ hasText: 'MCP 工具绑定' }).locator('.el-select').click()
     await page.getByRole('option', { name: /联调 MCP 订单/ }).click()
+    await draftDialog.locator('.el-form-item').filter({ hasText: 'Skill 绑定' }).locator('.el-select').click()
+    await page.getByRole('option', { name: /联调固定技能/ }).click()
     await draftDialog.getByLabel('补充系统指令').click()
     await draftDialog.getByLabel('补充系统指令').fill('草稿发布后才启用 MCP 订单查询。')
     await draftDialog.getByRole('button', { name: '保存草稿', exact: true }).click()
     await expect(draftDialog).toContainText('草稿版本：1')
     const beforePublication = await (await fetch(`${origin}/__test/runtime`)).json()
     expect(beforePublication.mcpCount).toBe(0)
+    expect(beforePublication.skillBindings).toEqual([])
     expect(beforePublication.prompt).not.toContain('草稿发布后')
     await draftDialog.getByRole('button', { name: '关闭', exact: true }).click()
     await page.getByRole('button', { name: '我的草稿', exact: true }).click()
@@ -168,6 +182,18 @@ test('原运营后台与隔离 Python 后端完成登录、接单和回复', asy
     const afterPublication = await (await fetch(`${origin}/__test/runtime`)).json()
     expect(afterPublication.prompt).toContain('草稿发布后')
     expect(afterPublication.mcpCount).toBe(1)
+    expect(afterPublication.skillBindings[0]).toMatchObject({ id: skill.id, versionNo: 1 })
+    await expect(agentRow).toContainText('integration-policy v1')
+    const initialSkillFiles = await (await fetch(`${origin}/__test/skill-files`)).json()
+    expect(initialSkillFiles[`/skills/skill-${skill.id}/SKILL.md`]).toContain('SKILL-PIN-V1')
+    expect(initialSkillFiles[`/skills/skill-${skill.id}/references/policy.txt`]).toBe('SKILL-REFERENCE-V1')
+    const nextSkill = await fetch(`${origin}/api/aiconfig/skill/${skill.id}`, { method: 'PUT', headers: adminHeaders,
+      body: JSON.stringify({ ...skillPayload, content: '# 下一版\nSKILL-PIN-V2' }) })
+    expect(nextSkill.status).toBe(200)
+    const frozenFiles = await (await fetch(`${origin}/__test/skill-files`)).json()
+    expect(frozenFiles[`/skills/skill-${skill.id}/SKILL.md`]).toContain('SKILL-PIN-V1')
+    expect(frozenFiles[`/skills/skill-${skill.id}/SKILL.md`]).not.toContain('SKILL-PIN-V2')
+    expect((await fetch(`${origin}/api/aiconfig/skill/${skill.id}`, { method: 'DELETE', headers: adminHeaders })).status).toBe(409)
     const mcpCall = await fetch(`${origin}/__test/mcp-execute`, { method: 'POST', headers: customerHeaders,
       body: JSON.stringify({ orderId: '20260615001' }) })
     expect(mcpCall.status).toBe(200)
@@ -475,6 +501,9 @@ test('原运营后台与隔离 Python 后端完成登录、接单和回复', asy
       setTimeout(done, 3000)
     })
     for (const suffix of ['', '-journal', '-wal', '-shm']) await unlink(database + suffix).catch(() => {})
+    const skillDirectory = resolve(temporary, 'skills')
+    if (dirname(skillDirectory) !== resolve(temporary)) throw new Error('技能测试目录越界，停止清理')
+    await rm(skillDirectory, { recursive: true, force: true }).catch(() => {})
     await rmdir(temporary).catch(() => {})
   }
 })

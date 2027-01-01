@@ -137,10 +137,12 @@ def publish(identity: UUID, data: PublishInput, account=Depends(agent_edit), db:
     except ValidationError:
         raise HTTPException(422, '草稿配置不完整，请填写名称、编码和模型后再发布') from None
     values = agent_values(db, configuration)  # Revalidate model and every MCP binding at publication time.
+    same_code = select(AgentDefinition.id).where(AgentDefinition.agent_code == configuration.agentCode)
+    if draft.agent_id is not None:
+        same_code = same_code.where(AgentDefinition.id != draft.agent_id)
+    if db.scalar(same_code.with_for_update()):
+        raise HTTPException(409, '智能体编码已被使用，请修改草稿后重试')
     if draft.agent_id is None:
-        existing = db.scalar(select(AgentDefinition.id).where(AgentDefinition.agent_code == configuration.agentCode).with_for_update())
-        if existing:
-            raise HTTPException(409, '智能体编码已被使用，请修改草稿后重试')
         row = AgentDefinition(**values, revision=1, created_at_ms=now_ms(), updated_at_ms=now_ms())
         db.add(row)
         db.flush()
@@ -153,6 +155,8 @@ def publish(identity: UUID, data: PublishInput, account=Depends(agent_edit), db:
             setattr(row, key, value)
         row.revision += 1
         row.updated_at_ms = now_ms()
+    from .skill_runtime import replace_bindings
+    replace_bindings(db, row)
     snapshot = agent_json(row, selected, db.get(ModelDeployment, row.model_id))
     try:
         encoded = encode(snapshot)

@@ -5,6 +5,7 @@ import hashlib
 import io
 import re
 import shutil
+import tempfile
 import zipfile
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -17,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from .admin import current_admin, require_permission, result
 from .admin_security import ROLE_PERMISSIONS
+from .admin_runtime import lock_config
 from .config import settings
 from .customer import now_ms
 from .db import get_db
@@ -114,16 +116,23 @@ def parse_stored_targets(stored: str | None) -> list[str]:
 
 def skill_dir(skill_code: str) -> Path:
     root = Path(settings.skill_storage_dir).expanduser().resolve()
-    return (root / sanitize_filename(skill_code)).resolve()
+    name = sanitize_filename(skill_code)
+    candidate = root / name
+    target = candidate.resolve()
+    if (name in ('.', '..') or name != name.rstrip(' .') or target == root
+            or not target.is_relative_to(root) or candidate.is_symlink()):
+        raise HTTPException(400, '技能编码对应的本地路径无效')
+    return target
 
 
 def publish_local(skill: Skill, files: list[SkillFile]) -> None:
     target = skill_dir(skill.skill_code)
-    temporary = target.with_name(target.name + '.tmp')
+    root = Path(settings.skill_storage_dir).expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    temporary = Path(tempfile.mkdtemp(prefix='.skill-publish-', dir=root)).resolve()
+    if temporary == root or not temporary.is_relative_to(root):
+        raise HTTPException(400, '技能临时目录路径无效')
     try:
-        if temporary.exists():
-            shutil.rmtree(temporary)
-        temporary.mkdir(parents=True)
         (temporary / 'SKILL.md').write_bytes((skill.content or '').encode('utf-8'))
         for row in files:
             relative = PurePosixPath(require_safe_relative_path(row.file_path))
@@ -147,13 +156,15 @@ def remove_local(skill_code: str) -> None:
         root = Path(settings.skill_storage_dir).expanduser().resolve()
         if target.is_relative_to(root) and target.exists():
             shutil.rmtree(target)
-    except OSError:
+    except (OSError, HTTPException):
         pass
 
 
-def load_files(db: Session, skill_id: int) -> list[SkillFile]:
-    return list(db.scalars(select(SkillFile).where(SkillFile.skill_id == skill_id)
-                           .order_by(SkillFile.file_path.asc())).all())
+def load_files(db: Session, skill_id: int, *, lock=False) -> list[SkillFile]:
+    query = select(SkillFile).where(SkillFile.skill_id == skill_id).order_by(SkillFile.file_path.asc())
+    if lock:
+        query = query.with_for_update()
+    return list(db.scalars(query).all())
 
 
 def file_metas(db: Session, skill_ids: list[int]) -> dict[int, list[dict]]:
@@ -204,6 +215,7 @@ def validate_input(data: SkillInput) -> tuple[str, str, str]:
         raise HTTPException(400, 'SKILL.md 内容过长，不能超过 60KB')
     if data.status is not None and data.status not in (0, 1):
         raise HTTPException(400, 'status 仅支持 0 或 1')
+    skill_dir(code)  # Validate before any directory creation or recursive cleanup.
     return name, code, content
 
 
@@ -241,7 +253,7 @@ def replace_files(db: Session, skill_id: int, parsed: list[tuple[str, bytes]]) -
 
 def create_version(db: Session, item: Skill, change_note: str) -> None:
     db.flush()
-    files = load_files(db, item.id)
+    files = load_files(db, item.id, lock=True)
     version_no = (item.latest_version_no or 0) + 1
     version = SkillVersion(skill_id=item.id, version_no=version_no, skill_name=item.skill_name,
                            skill_code=item.skill_code, content=item.content,
@@ -352,10 +364,19 @@ def parse_zip(data: bytes) -> dict:
     return {'content': entries[skill_md].decode('utf-8', errors='replace'), 'files': files}
 
 
+def check_disk_alias(db, code, exclude=None):
+    name = sanitize_filename(code).casefold()
+    for row in db.scalars(select(Skill).with_for_update()):
+        if row.id != exclude and sanitize_filename(row.skill_code).casefold() == name:
+            raise HTTPException(409, '技能编码对应的本地目录已被其他 Skill 使用')
+
+
 @router.post('')
 def create_skill(data: SkillInput, _account: AdminAccount = Depends(can_add), db: Session = Depends(get_db)):
+    lock_config(db, _account, 'skill:add')
     name, code, content = validate_input(data)
     targets = resolve_targets(data.storageTargets)
+    check_disk_alias(db, code)
     if db.scalar(select(Skill.id).where(Skill.skill_code == code)):
         raise HTTPException(409, '技能编码已存在')
     parsed = decoded_files(data.files)
@@ -369,7 +390,7 @@ def create_skill(data: SkillInput, _account: AdminAccount = Depends(can_add), db
         db.flush()
         replace_files(db, item.id, parsed)
         create_version(db, item, '创建 Skill')
-        publish_local(item, load_files(db, item.id))
+        publish_local(item, load_files(db, item.id, lock=True))
         db.commit()
     except HTTPException:
         db.rollback()
@@ -385,10 +406,14 @@ def create_skill(data: SkillInput, _account: AdminAccount = Depends(can_add), db
 @router.put('/{skill_id}')
 def update_skill(skill_id: int, data: SkillInput, _account: AdminAccount = Depends(can_edit),
                  db: Session = Depends(get_db)):
-    item = require_skill(db, skill_id)
+    lock_config(db, _account, 'skill:edit')
+    item = db.scalar(select(Skill).where(Skill.id == skill_id).with_for_update().execution_options(populate_existing=True))
+    if item is None:
+        raise HTTPException(404, 'Skill 不存在')
     name, code, content = validate_input(data)
     targets = resolve_targets(data.storageTargets)
     old_code = item.skill_code
+    check_disk_alias(db, code, exclude=item.id)
     if code != old_code and db.scalar(select(Skill.id).where(Skill.skill_code == code, Skill.id != skill_id)):
         raise HTTPException(409, '技能编码已存在')
     parsed = decoded_files(data.files) if data.files is not None else None
@@ -404,7 +429,7 @@ def update_skill(skill_id: int, data: SkillInput, _account: AdminAccount = Depen
         if parsed is not None:
             replace_files(db, skill_id, parsed)
         create_version(db, item, '编辑 Skill')
-        publish_local(item, load_files(db, skill_id))
+        publish_local(item, load_files(db, skill_id, lock=True))
         db.commit()
     except HTTPException:
         db.rollback()
@@ -437,9 +462,15 @@ def skill_versions(skill_id: int, _account: AdminAccount = Depends(can_view), db
 
 @router.delete('/{skill_id}')
 def delete_skill(skill_id: int, _account: AdminAccount = Depends(can_delete), db: Session = Depends(get_db)):
-    item = require_skill(db, skill_id)
+    lock_config(db, _account, 'skill:delete')
+    from .skill_runtime import is_referenced
+    if is_referenced(db, skill_id):
+        raise HTTPException(409, '该 Skill 正被智能体引用，请先解除绑定')
+    item = db.scalar(select(Skill).where(Skill.id == skill_id).with_for_update().execution_options(populate_existing=True))
+    if item is None:
+        raise HTTPException(404, 'Skill 不存在')
     skill_code = item.skill_code
-    version_ids = list(db.scalars(select(SkillVersion.id).where(SkillVersion.skill_id == skill_id)).all())
+    version_ids = list(db.scalars(select(SkillVersion.id).where(SkillVersion.skill_id == skill_id).with_for_update()).all())
     if version_ids:
         db.execute(delete(SkillVersionFile).where(SkillVersionFile.skill_version_id.in_(version_ids)))
         db.execute(delete(SkillVersion).where(SkillVersion.id.in_(version_ids)))
