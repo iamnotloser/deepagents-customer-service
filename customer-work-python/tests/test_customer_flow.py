@@ -6,17 +6,13 @@ import threading
 from pathlib import Path
 from uuid import uuid4
 
-os.environ['DATABASE_URL'] = 'sqlite:///' + (Path(tempfile.gettempdir()) / f'customer-work-test-{uuid4().hex}.db').as_posix()
-os.environ['JWT_SECRET'] = 'test-only-secret-for-isolated-test-process-1234567890'
-os.environ['SUPPORT_TOKEN'] = 'test-support-token-with-at-least-32-characters'
-TEST_ATTACHMENT_DIR = Path(tempfile.gettempdir()) / f'customer-work-test-attachments-{uuid4().hex}'
-os.environ['ATTACHMENT_DIR'] = TEST_ATTACHMENT_DIR.as_posix()
-TEST_AVATAR_DIR = Path(tempfile.gettempdir()) / f'customer-work-test-avatars-{uuid4().hex}'
-os.environ['AVATAR_DIR'] = TEST_AVATAR_DIR.as_posix()
-TEST_LOGIN_IMAGE_DIR = Path(tempfile.gettempdir()) / f'customer-work-test-login-images-{uuid4().hex}'
-os.environ['LOGIN_IMAGE_DIR'] = TEST_LOGIN_IMAGE_DIR.as_posix()
-TEST_SKILL_STORAGE_DIR = Path(tempfile.gettempdir()) / f'customer-work-test-skills-{uuid4().hex}'
-os.environ['SKILL_STORAGE_DIR'] = TEST_SKILL_STORAGE_DIR.as_posix()
+from isolation_support import configure_test_environment, require_isolated_engine
+
+configure_test_environment()
+TEST_ATTACHMENT_DIR = Path(os.environ['ATTACHMENT_DIR'])
+TEST_AVATAR_DIR = Path(os.environ['AVATAR_DIR'])
+TEST_LOGIN_IMAGE_DIR = Path(os.environ['LOGIN_IMAGE_DIR'])
+TEST_SKILL_STORAGE_DIR = Path(os.environ['SKILL_STORAGE_DIR'])
 
 import pytest
 from fastapi import HTTPException
@@ -37,6 +33,7 @@ ORIGINAL_AGENT_ANSWER = agent.answer
 
 @pytest.fixture
 def client(monkeypatch):
+    require_isolated_engine(engine)
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     subject_quota.reset_runtime()
@@ -49,6 +46,7 @@ def client(monkeypatch):
     with TestClient(app) as client:
         yield client
     subject_quota.reset_runtime()
+    require_isolated_engine(engine)
     Base.metadata.drop_all(engine)
 
 
