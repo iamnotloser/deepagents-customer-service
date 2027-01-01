@@ -1,5 +1,6 @@
 """First Java-aligned model/agent management slice: real customer runtime configuration."""
 import time
+import json
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -15,7 +16,7 @@ from .customer import now_ms
 from .db import get_db
 from .model_credentials import encrypt
 from .model_endpoints import base_url, check_destination
-from .models import AdminAccount, AgentDefinition, ModelDeployment, RuntimeConfigEvent, RuntimeSelection
+from .models import AdminAccount, AgentDefinition, McpEndpoint, ModelDeployment, RuntimeConfigEvent, RuntimeSelection
 from .runtime_config import model_secret
 
 router = APIRouter(prefix='/api/aiconfig')
@@ -45,6 +46,7 @@ class AgentInput(BaseModel):
     temperature: float | None = Field(default=None, ge=0, le=2)
     topP: float | None = Field(default=None, ge=0, le=1)
     maxTokens: int | None = Field(default=None, ge=1, le=131072)
+    mcpIds: list[int] = Field(default_factory=list, max_length=8)
     maxIters: int = Field(default=20, ge=2, le=100)
     status: int = Field(default=0, ge=0, le=1)
     revision: int | None = Field(default=None, ge=1)
@@ -129,6 +131,8 @@ def agent_json(row, selected, model):
         'systemPrompt': row.system_prompt, 'temperature': row.temperature, 'topP': row.top_p,
         'maxTokens': row.max_tokens, 'maxIters': row.recursion_limit, 'status': int(row.enabled),
         'runtimeRevision': row.revision, 'revision': row.revision,
+        'mcpIds': [binding['id'] for binding in json.loads(row.mcp_bindings_json)],
+        'mcpBindings': json.loads(row.mcp_bindings_json),
         'isDefault': bool(selected and selected.default_agent_id == row.id), 'updatedAtMs': row.updated_at_ms}
 
 
@@ -204,7 +208,8 @@ def encrypted_secret(db, secret):
         raise HTTPException(400, 'API Key 格式无效') from None
     # A lost local key must not be silently replaced while old ciphertexts remain.
     has_stored = db.scalar(select(ModelDeployment.id).where(ModelDeployment.credential_source == 'STORED').limit(1).with_for_update())
-    return encrypt(secret, create=has_stored is None)
+    has_mcp = db.scalar(select(McpEndpoint.id).where(McpEndpoint.secret_ciphertext.is_not(None)).limit(1).with_for_update())
+    return encrypt(secret, create=has_stored is None and has_mcp is None)
 
 
 def model_values(data):
@@ -355,6 +360,28 @@ def agents(keyword: str = Query(default='', max_length=120), pageNum: int = Quer
                    'total': total, 'pageNum': pageNum, 'pageSize': pageSize})
 
 
+def capture_mcp_bindings(db, identities):
+    from .mcp_runtime import encode
+    if len(set(identities)) != len(identities) or any(identity < 1 for identity in identities):
+        raise HTTPException(400, 'MCP 绑定不能重复或包含无效编号')
+    bindings, count = [], 0
+    for identity in sorted(identities):
+        row = find(db, McpEndpoint, identity, lock=True)
+        approved = json.loads(row.approved_tools_json)
+        if not row.enabled or not row.contract_hash or not approved:
+            raise HTTPException(400, '绑定 MCP 前，请启用、采集并批准至少一个只读工具')
+        tools = [item for item in json.loads(row.catalog_json) if item['name'] in approved and item['readOnly']]
+        count += len(tools)
+        if count > 24:
+            raise HTTPException(400, '单个智能体最多绑定 24 个 MCP 工具')
+        bindings.append({'id': row.id, 'revision': row.revision, 'contractHash': row.contract_hash,
+            'toolNames': approved, 'tools': tools})
+    try:
+        return encode(bindings)
+    except ValueError:
+        raise HTTPException(400, '绑定工具契约总量过大，请减少绑定') from None
+
+
 def agent_values(db, data):
     name, prompt = text(data.agentName), text(data.systemPrompt)
     if not name or len(prompt.encode('utf-8')) > 48000:
@@ -364,7 +391,8 @@ def agent_values(db, data):
         raise HTTPException(400, '启用智能体前，请先启用绑定模型并配置 API Key')
     return {'agent_name': name, 'agent_code': data.agentCode, 'model_id': data.modelId,
         'system_prompt': prompt, 'temperature': data.temperature, 'top_p': data.topP,
-        'max_tokens': data.maxTokens, 'recursion_limit': data.maxIters, 'enabled': bool(data.status)}
+        'max_tokens': data.maxTokens, 'recursion_limit': data.maxIters, 'enabled': bool(data.status),
+        'mcp_bindings_json': capture_mcp_bindings(db, data.mcpIds)}
 
 
 @router.post('/agent')

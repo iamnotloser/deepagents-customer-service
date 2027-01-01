@@ -9,7 +9,7 @@ from pathlib import Path
 from sqlalchemy import text
 
 from . import admin, admin_after_sales, admin_ai_audit, admin_business_outcome, admin_call_stats, admin_csat, admin_faq, admin_logs, admin_orders, admin_semantic_cache, admin_tickets, avatars, complaints, customer, customer_after_sales, login_images, managed_knowledge, member, prompt_versions, rate_limit, sensitive_words, socket, subject_quota, support
-from . import admin_runtime
+from . import admin_runtime, admin_mcp, agent_drafts
 from .config import settings
 from .db import engine
 
@@ -43,6 +43,8 @@ app.include_router(socket.router)
 app.include_router(support.router)
 app.include_router(admin.router)
 app.include_router(admin_runtime.router)
+app.include_router(admin_mcp.router)
+app.include_router(agent_drafts.router)
 app.include_router(admin_tickets.router)
 app.include_router(admin_after_sales.router)
 app.include_router(admin_faq.router)

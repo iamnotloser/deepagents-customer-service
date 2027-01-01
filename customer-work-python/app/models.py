@@ -38,6 +38,7 @@ class AgentDefinition(Base):
     recursion_limit: Mapped[int] = mapped_column(Integer, default=20)
     enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     revision: Mapped[int] = mapped_column(Integer, default=1)
+    mcp_bindings_json: Mapped[str] = mapped_column(Text, default='[]')
     created_at_ms: Mapped[int] = mapped_column(BigInteger)
     updated_at_ms: Mapped[int] = mapped_column(BigInteger)
 
@@ -60,6 +61,64 @@ class RuntimeConfigEvent(Base):
     action: Mapped[str] = mapped_column(String(24))
     revision: Mapped[int] = mapped_column(Integer)
     created_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class McpEndpoint(Base):
+    __tablename__ = 'mcp_endpoints'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    mcp_name: Mapped[str] = mapped_column(String(120), unique=True)
+    url: Mapped[str] = mapped_column(String(512))
+    description: Mapped[str] = mapped_column(String(1000), default='')
+    secret_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    catalog_json: Mapped[str] = mapped_column(Text, default='[]')
+    approved_tools_json: Mapped[str] = mapped_column(Text, default='[]')
+    contract_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    tested_at_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+    updated_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class AgentDraft(Base):
+    __tablename__ = 'agent_drafts'
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(ForeignKey('admin_accounts.id'), index=True)
+    agent_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    base_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    title: Mapped[str] = mapped_column(String(120))
+    version: Mapped[int] = mapped_column(Integer)
+    configuration_json: Mapped[str] = mapped_column(Text)
+    updated_at_ms: Mapped[int] = mapped_column(BigInteger)
+    published_at_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    deleted_at_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+
+class AgentPublication(Base):
+    __tablename__ = 'agent_publications'
+    __table_args__ = (UniqueConstraint('draft_id', 'draft_version', name='uq_agent_draft_publication'),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    draft_id: Mapped[str] = mapped_column(String(36))
+    draft_version: Mapped[int] = mapped_column(Integer)
+    actor_id: Mapped[str] = mapped_column(String(40))
+    agent_id: Mapped[int] = mapped_column(Integer, index=True)
+    agent_revision: Mapped[int] = mapped_column(Integer)
+    snapshot_json: Mapped[str] = mapped_column(Text)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class McpToolCall(Base):
+    __tablename__ = 'mcp_tool_calls'
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    mcp_id: Mapped[int] = mapped_column(Integer, index=True)
+    mcp_revision: Mapped[int] = mapped_column(Integer)
+    user_id: Mapped[str] = mapped_column(String(40))
+    session_id: Mapped[str] = mapped_column(String(40))
+    tool_name: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16))
+    error_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    started_at_ms: Mapped[int] = mapped_column(BigInteger)
+    finished_at_ms: Mapped[int] = mapped_column(BigInteger)
 
 
 class User(Base):

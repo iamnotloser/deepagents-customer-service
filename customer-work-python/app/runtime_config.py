@@ -1,4 +1,5 @@
 """Read one immutable configuration snapshot per customer turn. No global model cache."""
+import json
 from dataclasses import dataclass, field
 
 from fastapi import HTTPException
@@ -20,6 +21,7 @@ class RuntimeConfig:
     temperature: float | None = None
     top_p: float | None = None
     max_tokens: int | None = None
+    mcp_bindings: tuple = ()
 
 
 def model_secret(row: ModelDeployment, environment) -> str:
@@ -48,7 +50,8 @@ def resolve(environment, default_prompt: str) -> RuntimeConfig:
                 default_prompt + ('\n\n运营补充指令：\n' + agent.system_prompt if agent and agent.system_prompt else ''),
                 agent.recursion_limit if agent else 20,
                 agent.temperature if agent else None, agent.top_p if agent else None,
-                agent.max_tokens if agent else None)
+                agent.max_tokens if agent else None,
+                tuple(json.loads(agent.mcp_bindings_json)) if agent else ())
     if not environment.model_base_url or not environment.model or not environment.model_api_key:
         raise RuntimeError('尚未配置模型接口地址、模型名称或 API Key')
     return RuntimeConfig(environment.model, environment.model_base_url, environment.model_api_key, False, default_prompt)

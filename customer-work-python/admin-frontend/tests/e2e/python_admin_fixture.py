@@ -1,5 +1,6 @@
 """Isolated local backend for the browser integration test; never opens the user's database."""
 import os
+from contextlib import asynccontextmanager
 import base64
 import json
 from pathlib import Path
@@ -10,12 +11,17 @@ project = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(project))
 port = int(os.environ['TEST_ADMIN_PORT'])
 os.environ['DATABASE_URL'] = 'sqlite:///' + Path(os.environ['TEST_ADMIN_DB']).as_posix()
+os.environ['MCP_ALLOW_PRIVATE_NETWORK'] = 'true'
 os.environ['JWT_SECRET'] = 'isolated-browser-test-secret-at-least-32-bytes'
 os.environ['MODEL_CONFIG_ENCRYPTION_KEY'] = base64.urlsafe_b64encode(os.urandom(32)).decode()
 os.environ['AGENT_WS_URL'] = f'ws://127.0.0.1:{port}/ws/agent'
 
 import uvicorn
-from app import admin_captcha, admin_runtime
+from app import admin_captcha, admin_runtime, mcp_runtime
+from mcp.server.fastmcp import FastMCP, Context
+from mcp.types import ToolAnnotations
+from fastapi import Request
+from app.security import user_from_token
 from app.config import settings
 from app.runtime_config import resolve
 from app.db import Base, SessionLocal, engine
@@ -125,6 +131,42 @@ admin_runtime.probe = lambda *_args: True
 def test_runtime():
     selected = resolve(settings, SYSTEM_PROMPT)
     return {'model': selected.model, 'prompt': selected.system_prompt, 'temperature': selected.temperature,
-            'maxTokens': selected.max_tokens, 'recursionLimit': selected.recursion_limit}
+            'maxTokens': selected.max_tokens, 'recursionLimit': selected.recursion_limit, 'mcpCount': len(selected.mcp_bindings)}
+
+mcp_server = FastMCP('isolated-customer-tools', stateless_http=True, json_response=True, streamable_http_path='/')
+
+@mcp_server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+def lookup_customer_order(orderId: str, userId: str, ctx: Context) -> dict:
+    headers = ctx.request_context.request.headers
+    if headers.get('authorization') != 'Bearer synthetic-browser-mcp-key' or headers.get('x-customer-id') != userId:
+        raise ValueError('trusted caller required')
+    with SessionLocal() as db:
+        order = db.get(Order, orderId)
+        if not order or order.user_id != userId:
+            raise ValueError('owned order required')
+        return {'orderId': order.id, 'ownerId': userId, 'status': order.status}
+
+mcp_app = mcp_server.streamable_http_app()
+app.mount('/__test/mcp', mcp_app)
+original_lifespan = app.router.lifespan_context
+
+@asynccontextmanager
+async def test_lifespan(application):
+    async with original_lifespan(application):
+        async with mcp_server.session_manager.run():
+            yield
+
+app.router.lifespan_context = test_lifespan
+
+@app.post('/__test/mcp-execute')
+async def test_mcp_execute(request: Request):
+    token = request.headers.get('authorization', '').removeprefix('Bearer ').strip()
+    with SessionLocal() as db:
+        user = user_from_token(db, token)
+        user_id = user.id
+    body = await request.json()
+    runtime = resolve(settings, SYSTEM_PROMPT)
+    tools = mcp_runtime.build_tools(runtime.mcp_bindings, user_id, 'S-test', token)
+    return {'content': await tools[0].ainvoke({'orderId': body['orderId']})}
 
 uvicorn.run(app, host='127.0.0.1', port=port, log_level='warning')

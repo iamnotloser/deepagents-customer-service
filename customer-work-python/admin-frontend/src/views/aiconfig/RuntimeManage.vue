@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
+import AgentDraftManager from './AgentDraftManager.vue'
 import CrudLoadState from '@/components/CrudLoadState.vue'
 import { useCrudPage } from '@/composables/useCrudPage'
 import { useAuthSubmissionScope } from '@/composables/useAuthSubmissionScope'
@@ -19,6 +20,11 @@ const canEdit = computed(() => auth.hasPermission(`${props.kind}:edit`))
 const selection = ref<Selection>()
 const selectionError = ref('')
 const modelOptions = ref<RuntimeItem[]>([])
+const mcpOptions = ref<{ id: number; mcpName: string; status: number; approvedTools: string[] }[]>([])
+const draftSource = ref<RuntimeItem>()
+const draftOpenSeq = ref(0)
+const publications = ref<{ id: number; publishedRevision: number; configuration: unknown; publishedAtMs: number }[]>([])
+const publicationsVisible = ref(false)
 const optionsError = ref('')
 const actionBusy = ref(false)
 const actionMessage = ref('')
@@ -48,8 +54,9 @@ async function loadContext() {
   catch { if (isCurrent()) selectionError.value = '运行配置加载失败，请刷新重试' }
   if (!isModel.value) {
     try {
-      const options = await request<RuntimeItem[]>({ url: '/aiconfig/model-options', method: 'get' })
-      if (isCurrent()) { modelOptions.value = options; optionsError.value = '' }
+      const [options, mcps] = await Promise.all([request<RuntimeItem[]>({ url: '/aiconfig/model-options', method: 'get' }),
+        request<typeof mcpOptions.value>({ url: '/aiconfig/mcp-options', method: 'get' })])
+      if (isCurrent()) { modelOptions.value = options; mcpOptions.value = mcps; optionsError.value = '' }
     } catch { if (isCurrent()) optionsError.value = '模型选项加载失败，请刷新重试' }
   }
 }
@@ -92,10 +99,18 @@ async function showEvents(row: RuntimeItem) {
     if (isCurrent()) { events.value = result; eventsVisible.value = true }
   })
 }
+async function showPublications(row: RuntimeItem) {
+  const current = captureSubmission()
+  await action(async () => {
+    const value = await request<typeof publications.value>({ url: `/aiconfig/agent/${row.id}/publications`, method: 'get' })
+    if (current()) { publications.value = value; publicationsVisible.value = true }
+  })
+}
+function openDraft(row: RuntimeItem) { draftSource.value = row; draftOpenSeq.value++ }
 watch(dialogVisible, (open) => { if (!open) form.apiKey = '' })
 watch([() => auth.token, () => auth.loginGeneration, () => auth.permissions.join('\0')], () => {
   form.apiKey = ''; eventsVisible.value = false; events.value = []; selection.value = undefined
-  modelOptions.value = []; actionMessage.value = ''; actionBusy.value = false
+  modelOptions.value = []; mcpOptions.value = []; publications.value = []; publicationsVisible.value = false; actionMessage.value = ''; actionBusy.value = false
 })
 onMounted(refresh)
 </script>
@@ -122,6 +137,7 @@ onMounted(refresh)
         <el-button v-if="isModel && canEdit" :loading="actionBusy" @click="action(() => request({ url: '/aiconfig/model/import-env', method: 'post' }), '已导入环境模型；默认配置保持原状')">导入环境模型</el-button>
         <el-button v-if="auth.hasPermission('model:edit')" :disabled="!selection || actionBusy || !selection.environmentConfigured" @click="restoreEnvironment">恢复环境配置</el-button>
       </div>
+      <AgentDraftManager v-if="!isModel" :source="draftSource" :open-seq="draftOpenSeq" @published="refresh" />
       <CrudLoadState :error="loadError" :has-stale-data="list.length > 0" :loading="loading" @retry="refresh" />
       <el-table v-loading="loading" :data="list" :empty-text="loadError ? '加载失败，请重试' : `暂无${title}`">
         <el-table-column :prop="isModel ? 'modelName' : 'agentName'" label="名称" min-width="140" />
@@ -135,6 +151,8 @@ onMounted(refresh)
           <el-button v-if="canEdit" link type="primary" :disabled="actionBusy" @click="openEdit(row)">编辑</el-button>
           <el-button v-if="canEdit" link type="primary" :disabled="!row.status || row.isDefault || actionBusy" @click="setDefault(row)">{{ isModel ? '设为默认模型' : '设为默认客服' }}</el-button>
           <el-button v-if="isModel && canEdit" link type="primary" :disabled="!row.status || actionBusy" @click="testConnection(row)">测试连接</el-button>
+          <el-button v-if="!isModel && canEdit" link type="primary" :disabled="actionBusy" @click="openDraft(row)">创建草稿</el-button>
+          <el-button v-if="!isModel" link :disabled="actionBusy" @click="showPublications(row)">发布记录</el-button>
           <el-button link :disabled="actionBusy" @click="showEvents(row)">记录</el-button>
           <el-button v-if="canEdit" link type="danger" :loading="deletingId === row.id" :disabled="row.isDefault || actionBusy" @click="handleDelete(row)">删除</el-button>
         </template></el-table-column>
@@ -154,6 +172,7 @@ onMounted(refresh)
           <el-form-item label="智能体名称" prop="agentName" :rules="[{ required: true, whitespace: true, message: '请填写名称' }]"><el-input v-model="form.agentName" maxlength="120" /></el-form-item>
           <el-form-item label="智能体编码" prop="agentCode" :rules="[{ required: true, pattern: /^[a-zA-Z0-9_-]+$/, message: '使用字母、数字、下划线或连字符' }]"><el-input v-model="form.agentCode" maxlength="80" /></el-form-item>
           <el-form-item label="绑定模型" prop="modelId" :rules="[{ required: true, message: '请选择模型' }]"><el-select v-model="form.modelId" filterable placeholder="请先在模型管理中创建模型"><el-option v-for="model in modelOptions" :key="model.id" :value="model.id" :label="`${model.modelName}${model.status ? '' : '（停用）'}`" :disabled="!model.status" /></el-select></el-form-item>
+          <el-form-item label="MCP 工具绑定"><el-select v-model="form.mcpIds" multiple filterable clearable placeholder="先采集并批准 MCP 工具"><el-option v-for="mcp in mcpOptions" :key="mcp.id" :value="mcp.id" :label="`${mcp.mcpName}（${mcp.approvedTools.length} 个只读工具）`" :disabled="!mcp.status || !mcp.approvedTools.length" /></el-select></el-form-item>
           <el-form-item label="补充系统指令"><el-input v-model="form.systemPrompt" type="textarea" :rows="5" maxlength="12000" show-word-limit placeholder="补充客服口吻、业务说明等；基础客服事实约束和工具权限仍会保留" /></el-form-item>
           <div class="parameters">
             <el-form-item label="Temperature（可留空）"><el-input-number v-model="form.temperature" :min="0" :max="2" :step="0.1" /></el-form-item>
@@ -161,13 +180,14 @@ onMounted(refresh)
             <el-form-item label="最大输出 Token（可留空）"><el-input-number v-model="form.maxTokens" :min="1" :max="131072" :precision="0" /></el-form-item>
             <el-form-item label="执行递归上限"><el-input-number v-model="form.maxIters" :min="2" :max="100" :precision="0" /></el-form-item>
           </div>
-          <p class="hint">参数留空时使用接口默认值。模型须支持工具调用；递归上限限制执行步数，不等同于业务任务数。当前不提供动态 MCP、子智能体、草稿发布或渠道绑定。</p>
+          <p class="hint">参数留空时使用接口默认值。模型须支持工具调用；递归上限限制执行步数，不等同于业务任务数。MCP 仅执行已批准的只读工具，连接或契约变化后需重新绑定；子智能体和渠道绑定待实现。</p>
         </template>
         <el-form-item label="启用"><el-switch v-model="form.status" :active-value="1" :inactive-value="0" /></el-form-item>
         <p class="hint">保存不会自动切换默认客服。若正在使用此配置，修改将影响下一次提问。</p>
       </el-form>
       <template #footer><el-button :disabled="submitting" @click="dialogVisible = false">取消</el-button><el-button type="primary" :loading="submitting" @click="handleSubmit">保存{{ title }}</el-button></template>
     </el-dialog>
+    <el-drawer v-model="publicationsVisible" title="智能体发布记录" size="min(94vw, 780px)"><p>正式发布快照，不包含模型或 MCP 密钥；此处暂不支持一键回滚。</p><el-empty v-if="!publications.length" description="暂无草稿发布记录" /><el-collapse><el-collapse-item v-for="publication in publications" :key="publication.id" :title="`正式版本 v${publication.publishedRevision} · ${new Date(publication.publishedAtMs).toLocaleString()}`"><pre style="white-space:pre-wrap;overflow-wrap:anywhere">{{ JSON.stringify(publication.configuration, null, 2) }}</pre></el-collapse-item></el-collapse></el-drawer>
     <el-drawer v-model="eventsVisible" title="配置操作记录" size="min(90vw, 620px)">
       <p>记录操作者、动作和配置版本；不保存 API Key、提供商错误详情或模型输出。</p>
       <el-table :data="events"><el-table-column prop="actorId" label="操作者" /><el-table-column prop="action" label="动作" /><el-table-column prop="revision" label="版本" /><el-table-column label="时间"><template #default="{ row }">{{ new Date(row.createdAtMs).toLocaleString() }}</template></el-table-column></el-table>

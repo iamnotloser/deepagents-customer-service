@@ -78,6 +78,8 @@ npm run dev -- --strictPort
 
 已开放“智能体构建 → 模型管理 / 智能体管理”。支持配置 CRUD、启停、版本冲突检查、模型连接测试、默认客服切换和操作记录；模型、补充提示词与生成参数在下次提问时进入 Deep Agents 实际调用。先安装 requirements 并执行 `alembic upgrade head`；详细使用、密钥备份及与 Java 的差异见 [模型和智能体管理](docs/model-agent-management.md)。原版复杂页面源码保留，本阶段使用相同后台布局和组件承载已接通的功能。
 
+MCP 工具管理与个人草稿发布已接入：登记 Streamable HTTP 服务、采集并批准只读工具，在智能体或个人草稿中绑定；草稿保存/恢复不影响正式客服，发布有版本冲突校验、幂等回执和发布记录，已绑定工具实际加入 Deep Agents。远端必须按注入的客户身份执行归属校验。使用步骤及与 Java 的差异见 [MCP 与草稿发布](docs/mcp-agent-drafts.md)。
+
 ## 验证
 
 ```powershell

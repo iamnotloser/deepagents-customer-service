@@ -13,6 +13,16 @@ describe('runtime form boundaries', () => {
     form.apiKey = '  synthetic-new-key  '
     expect(runtimePayload('model', form).apiKey).toBe('synthetic-new-key')
   })
+  it('copies MCP bindings independently for edits and request snapshots', () => {
+    const row = { id: 2, revision: 1, status: 1, isDefault: false, updatedAtMs: 0, mcpIds: [3] }
+    const form = runtimeEditForm(row)
+    form.mcpIds.push(4)
+    expect(row.mcpIds).toEqual([3])
+    const payload = runtimePayload('agent', form)
+    form.mcpIds.push(5)
+    expect(payload.mcpIds).toEqual([3, 4])
+    expect(runtimePayload('model', form)).not.toHaveProperty('mcpIds')
+  })
   it('preserves explicit zero parameters and sends cleared parameters as null', () => {
     const form = runtimeEditForm({ id: 2, revision: 4, status: 1, isDefault: true, updatedAtMs: 0,
       agentName: '客服', agentCode: 'support', modelId: 1, temperature: 0, topP: 0, maxTokens: 100, maxIters: 30 })

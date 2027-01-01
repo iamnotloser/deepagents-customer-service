@@ -26,7 +26,11 @@ export const staticRouteComponents: Record<string, () => Promise<Component>> = {
     return useAuthStore().hasPermission('python-runtime-config:view')
       ? import('@/views/aiconfig/PythonModelManage.vue') : import('@/views/aiconfig/ModelManage.vue')
   },
-  '/aiconfig/mcp': () => import('@/views/aiconfig/McpManage.vue'),
+  '/aiconfig/mcp': async () => {
+    const { useAuthStore } = await import('@/store/auth')
+    return useAuthStore().hasPermission('python-runtime-config:view')
+      ? import('@/views/aiconfig/PythonMcpManage.vue') : import('@/views/aiconfig/McpManage.vue')
+  },
   '/aiconfig/skill': () => import('@/views/aiconfig/SkillManage.vue'),
   '/aiconfig/agent': async () => {
     const { useAuthStore } = await import('@/store/auth')
