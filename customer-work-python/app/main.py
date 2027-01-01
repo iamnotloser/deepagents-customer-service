@@ -3,11 +3,12 @@ import logging
 import re
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from pathlib import Path
 from sqlalchemy import text
 
-from . import admin, admin_after_sales, admin_ai_audit, admin_business_outcome, admin_call_stats, admin_csat, admin_logs, admin_orders, admin_semantic_cache, admin_tickets, avatars, complaints, customer, customer_after_sales, member, socket, support
+from . import admin, admin_after_sales, admin_ai_audit, admin_business_outcome, admin_call_stats, admin_csat, admin_faq, admin_logs, admin_orders, admin_semantic_cache, admin_tickets, avatars, complaints, customer, customer_after_sales, member, socket, support
 from .config import settings
 from .db import engine
 
@@ -42,6 +43,7 @@ app.include_router(support.router)
 app.include_router(admin.router)
 app.include_router(admin_tickets.router)
 app.include_router(admin_after_sales.router)
+app.include_router(admin_faq.router)
 app.include_router(admin_orders.router)
 app.include_router(admin_csat.router)
 app.include_router(admin_call_stats.router)
@@ -73,6 +75,17 @@ def support_page():
 @app.exception_handler(HTTPException)
 async def http_error(_request: Request, exc: HTTPException):
     return JSONResponse(status_code=exc.status_code, content={'message': str(exc.detail)})
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_request: Request, exc: RequestValidationError):
+    # Validation input can contain passwords or invalid Unicode; never echo it.
+    def safe(value):
+        return str(value).encode('utf-8', 'replace').decode('utf-8')
+    detail = [{'type': safe(error.get('type', 'invalid')),
+               'loc': [part if isinstance(part, int) else safe(part) for part in error.get('loc', ())],
+               'msg': safe(error.get('msg', 'Invalid input'))} for error in exc.errors()]
+    return JSONResponse(status_code=422, content={'detail': detail})
 
 
 @app.get('/health')

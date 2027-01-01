@@ -2662,6 +2662,98 @@ def test_chat_agent_can_recall_faq_with_source(client, monkeypatch):
     assert bot_id and captured['result']['hits'][0]['source'] == '演示物流政策'
 
 
+def test_admin_faq_write_rechecks_revoked_identity_and_role(client):
+    from app import admin_faq
+    from app.models import Knowledge
+    from sqlalchemy import inspect
+    assert any(index['name'] == 'ix_knowledge_faq_creation_key' and index['unique']
+               for index in inspect(engine).get_indexes('knowledge_faq'))
+    with SessionLocal() as db:
+        account = AdminAccount(id='ADM-faq-revoked', username='faq-revoked', password_hash='unused',
+                               nickname='管理员', role='ADMIN', enabled=True, session_epoch=0)
+        db.add(account)
+        db.commit()
+        db.refresh(account)
+        db.expunge(account)
+    payload = {'requestId': str(uuid4()), 'question': '安全问题', 'answer': '演示答案', 'enabled': True}
+    app.dependency_overrides[admin_faq.can_edit] = lambda: account
+    try:
+        with SessionLocal() as db:
+            db.get(AdminAccount, account.id).session_epoch = 1
+            db.commit()
+        assert client.post('/api/ops/local-faq', json=payload).status_code == 401
+        with SessionLocal() as db:
+            current = db.get(AdminAccount, account.id)
+            current.session_epoch = 0
+            current.role = 'AGENT'
+            db.commit()
+        assert client.post('/api/ops/local-faq', json=payload).status_code == 403
+        with SessionLocal() as db:
+            assert db.query(Knowledge).count() == 0
+    finally:
+        app.dependency_overrides.pop(admin_faq.can_edit, None)
+
+
+def test_admin_faq_lifecycle_is_authorized_idempotent_audited_and_affects_recall(client):
+    import json
+    from app.faq_recall import search_faq
+    from app.models import FaqChangeEvent
+    with SessionLocal() as db:
+        admin_account = AdminAccount(id='ADM-faq', username='faq-admin', password_hash='unused',
+                                     nickname='管理员', role='ADMIN', enabled=True, session_epoch=0)
+        agent_account = AdminAccount(id='AGT-faq', username='faq-agent', password_hash='unused',
+                                     nickname='坐席', role='AGENT', enabled=True, session_epoch=0)
+        db.add_all([admin_account, agent_account])
+        db.commit()
+        admin_auth = {'Authorization': admin_security.issue_admin_token(admin_account)}
+        agent_auth = {'Authorization': admin_security.issue_admin_token(agent_account)}
+    base = '/api/ops/local-faq'
+    payload = {'requestId': str(uuid4()), 'question': '物流如何查询', 'answer': '请查看物流页面',
+               'keywords': '物流,快递', 'source': '客服演示手册', 'enabled': False}
+    assert client.get(base).status_code == 401
+    assert client.get(base, headers=agent_auth).status_code == 403
+    assert client.post(base, json=payload, headers=agent_auth).status_code == 403
+    created = client.post(base, json=payload, headers=admin_auth)
+    assert created.status_code == 200
+    row = created.json()['data']
+    assert row['revision'] == 1 and row['enabled'] is False
+    assert client.post(base, json=payload, headers=admin_auth).json()['data'] == row
+    assert client.post(base, json={**payload, 'answer': '不同答案'}, headers=admin_auth).status_code == 409
+    implicit_disabled = {k: v for k, v in payload.items() if k != 'enabled'}
+    implicit_disabled['requestId'] = str(uuid4())
+    implicit_disabled['question'] = '另一条演示问题'
+    implicit_row = client.post(base, json=implicit_disabled, headers=admin_auth).json()['data']
+    assert implicit_row['enabled'] is False
+    assert client.get(base, headers=admin_auth, params={'keyword': '%'}).json()['data']['total'] == 0
+    assert json.loads(search_faq.invoke({'query': '物流怎么查'}))['hits'] == []
+    update_url = f"{base}/{row['id']}"
+    enabled = client.put(update_url, json={**payload, 'revision': 1, 'enabled': True}, headers=admin_auth)
+    assert enabled.status_code == 200 and enabled.json()['data']['revision'] == 2
+    hits = json.loads(search_faq.invoke({'query': '物流怎么查'}))['hits']
+    assert len(hits) == 1 and hits[0]['source'] == '客服演示手册'
+    assert client.put(update_url, json={**payload, 'revision': 1}, headers=admin_auth).status_code == 409
+    assert client.delete(update_url, params={'revision': 1}, headers=admin_auth).status_code == 409
+    assert client.delete(update_url, params={'revision': 2}, headers=admin_auth).status_code == 200
+    assert client.get(base, headers=admin_auth).json()['data']['total'] == 1
+    assert json.loads(search_faq.invoke({'query': '物流怎么查'}))['hits'] == []
+    assert client.post(base, json=payload, headers=admin_auth).status_code == 409
+    with SessionLocal() as db:
+        events = db.query(FaqChangeEvent).order_by(FaqChangeEvent.id).all()
+        assert [(e.action, e.revision, e.actor_id) for e in events] == [
+            ('CREATE', 1, 'ADM-faq'), ('CREATE', 1, 'ADM-faq'),
+            ('UPDATE', 2, 'ADM-faq'), ('DELETE', 3, 'ADM-faq')]
+    logs = client.get('/api/system/log', headers=admin_auth).json()['data']['list']
+    assert {'新建 FAQ', '修改 FAQ', '删除 FAQ'} <= {item['operation'] for item in logs}
+    menu = client.get('/api/menu/routes', headers=admin_auth).json()['data']
+    assert any(child['path'] == '/aiconfig/local-faq' for group in menu for child in group['children'])
+    menu = client.get('/api/menu/routes', headers=agent_auth).json()['data']
+    assert all(child['path'] != '/aiconfig/local-faq' for group in menu for child in group['children'])
+    assert client.post(base, json={**payload, 'requestId': str(uuid4()), 'answer': '😀' * 20000}, headers=admin_auth).status_code == 400
+    invalid = json.dumps({**payload, 'requestId': str(uuid4()), 'question': 'x\ud800'}, ensure_ascii=True)
+    invalid_response = client.post(base, content=invalid, headers={**admin_auth, 'Content-Type': 'application/json'})
+    assert invalid_response.status_code == 422 and 'input' not in invalid_response.json()['detail'][0]
+
+
 def test_faq_recall_filters_noise_prioritizes_keywords_and_preserves_sources(client, monkeypatch):
     import json
     from app import faq_recall

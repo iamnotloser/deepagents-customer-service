@@ -75,7 +75,8 @@ def search_faq(query: str) -> str:
                                 else_=0) for term in terms))
             keyword_matched = sum((case((present(keyword, term), 1), else_=0) for term in terms))
             candidates = db.execute(select(Knowledge, matched.label('matched'))
-                .where(matched > 0).order_by(keyword_matched.desc(), matched.desc(), Knowledge.id).limit(100)).all()
+                .where(Knowledge.enabled.is_(True), Knowledge.deleted_at_ms.is_(None), matched > 0)
+                .order_by(keyword_matched.desc(), matched.desc(), Knowledge.id).limit(100)).all()
             ranked = []
             for item, count in candidates:
                 keys = {key for key in SEPARATORS.split((item.keywords or '').lower()) if len(key) >= 2}

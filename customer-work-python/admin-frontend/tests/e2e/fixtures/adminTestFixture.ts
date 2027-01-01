@@ -108,6 +108,7 @@ const API_FIXTURES: readonly ApiFixture[] = [
   { method: 'GET', path: '/system-tool', value: pageResult },
   { method: 'GET', path: '/aiconfig/knowledge-base/page', value: pageResult },
   { method: 'GET', path: '/aiconfig/knowledge-base/options', value: [] },
+  { method: 'GET', path: '/ops/local-faq', value: pageResult },
   { method: 'GET', path: '/aiconfig/scheduled-task/page', value: mpPageResult },
   { method: 'GET', path: '/aiconfig/agent-task/page', value: mpPageResult },
   { method: 'GET', path: '/aiconfig/agent-task/statuses', value: [] },

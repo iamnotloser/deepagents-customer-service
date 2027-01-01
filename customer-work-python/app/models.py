@@ -157,6 +157,22 @@ class Knowledge(Base):
     answer: Mapped[str] = mapped_column(Text)
     keywords: Mapped[str | None] = mapped_column(String(255), nullable=True)
     source: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    enabled: Mapped[bool] = mapped_column(default=True, server_default='1')
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default='1')
+    updated_at_ms: Mapped[int] = mapped_column(BigInteger, default=0, server_default='0')
+    deleted_at_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    creation_key: Mapped[str | None] = mapped_column(String(36), unique=True, index=True, nullable=True)
+    creation_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class FaqChangeEvent(Base):
+    __tablename__ = 'faq_change_events'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    faq_id: Mapped[int] = mapped_column(ForeignKey('knowledge_faq.id'), index=True)
+    actor_id: Mapped[str] = mapped_column(String(40))
+    action: Mapped[str] = mapped_column(String(20))
+    revision: Mapped[int] = mapped_column(Integer)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
 
 
 class MemoryConsent(Base):

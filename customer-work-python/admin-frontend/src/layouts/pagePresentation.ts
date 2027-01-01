@@ -111,6 +111,11 @@ export const PAGE_PRESENTATIONS: Readonly<Record<string, PagePresentation>> = {
     title: '知识库',
     description: '管理知识来源、同步进度与召回健康度。',
   },
+  '/aiconfig/local-faq': {
+    eyebrow: 'KNOWLEDGE ASSETS',
+    title: '本地 FAQ',
+    description: '维护演示客服可检索的问题、答案与来源。',
+  },
   '/aiconfig/scheduled-task': {
     eyebrow: 'AUTOMATION',
     title: '定时任务',
@@ -249,6 +254,7 @@ export const PAGE_TEMPLATE_BY_PATH: Readonly<Record<string, PageTemplate>> = {
   '/aiconfig/agent': 'list',
   '/aiconfig/system-tool': 'list',
   '/aiconfig/knowledge-base': 'list',
+  '/aiconfig/local-faq': 'list',
   '/aiconfig/scheduled-task': 'list',
   '/aiconfig/agent-task': 'list',
   '/aiconfig/channel-robot': 'list',

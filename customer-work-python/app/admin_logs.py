@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from .admin import require_permission, result
 from .db import get_db
-from .models import AdminAccount, AfterSalesRequest, ApprovalRequest, InvoiceRequest, OrderActionAudit, TicketEvent
+from .models import AdminAccount, AfterSalesRequest, ApprovalRequest, FaqChangeEvent, InvoiceRequest, OrderActionAudit, TicketEvent
 
 router = APIRouter(prefix='/api/system')
 can_view = require_permission('operation-log:view', '没有操作日志权限')
@@ -50,6 +50,9 @@ def collect(db: Session) -> list[dict]:
     facts += [fact(item.operator, INVOICE_STATES.get(item.status, '发票处理'), item.order_id,
                    f'INVOICE-{item.id}', item.handled_at_ms)
               for item in db.scalars(select(InvoiceRequest).where(InvoiceRequest.handled_at_ms > 0))]
+    facts += [fact(event.actor_id, {'CREATE': '新建 FAQ', 'UPDATE': '修改 FAQ', 'DELETE': '删除 FAQ'}.get(event.action, event.action),
+                   str(event.faq_id), f'FAQ-{event.id}', event.created_at_ms)
+              for event in db.scalars(select(FaqChangeEvent))]
 
     operators = {item['operator'] for item in facts if item['operator']}
     names = dict(db.execute(select(AdminAccount.id, AdminAccount.username)

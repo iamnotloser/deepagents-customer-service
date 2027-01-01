@@ -77,6 +77,20 @@ test('原运营后台与隔离 Python 后端完成登录、接单和回复', asy
     }
     await page.mouse.up()
     await expect(page).toHaveURL(/\/home$/, { timeout: 15_000 })
+    await page.goto('/aiconfig/local-faq')
+    await page.getByRole('button', { name: '新建 FAQ' }).click()
+    const faqDialog = page.getByRole('dialog', { name: '新建 FAQ' })
+    await faqDialog.getByLabel('问题').fill('怎样查看物流')
+    await faqDialog.getByLabel('答案').fill('请查看订单页面的物流记录')
+    await faqDialog.getByLabel('关键词').fill('物流')
+    await faqDialog.getByLabel('来源').fill('联调演示手册')
+    await faqDialog.locator('.el-switch').click()
+    await faqDialog.getByRole('button', { name: '保存 FAQ' }).click()
+    await expect(faqDialog).not.toBeVisible()
+    const recalled = await (await fetch(`${origin}/__test/faq-search?q=${encodeURIComponent('物流怎么查')}`)).json()
+    expect(recalled.hits).toEqual(expect.arrayContaining([
+      expect.objectContaining({ answer: '请查看订单页面的物流记录', source: '联调演示手册' }),
+    ]))
     await page.goto('/ticket/user-order')
     await expect(page.getByRole('heading', { name: '订单记录' })).toBeVisible()
     await expect(page.getByText('当前为演示订单', { exact: false })).toBeVisible()

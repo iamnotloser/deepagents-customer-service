@@ -1,5 +1,6 @@
 """Isolated local backend for the browser integration test; never opens the user's database."""
 import os
+import json
 from pathlib import Path
 import sys
 import time
@@ -15,6 +16,7 @@ import uvicorn
 from app import admin_captcha
 from app.db import Base, SessionLocal, engine
 from app.main import app
+from app.faq_recall import search_faq
 from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, Complaint, CsatSurvey, InvoiceRequest, Message, ModelCallObservation, Order, SemanticCacheEntry, Ticket, User
 from app.security import passwords
 
@@ -70,5 +72,9 @@ with SessionLocal() as db:
     db.add(Complaint(id='CP-integration', user_id='U-test', session_id='S-test', message_id='MSG-test',
                      order_id='20260615001', content='联调投诉内容', status='PROCESSING', created_at_ms=current_ms))
     db.commit()
+
+@app.get('/__test/faq-search')
+def test_faq_search(q: str):
+    return json.loads(search_faq.invoke({'query': q}))
 
 uvicorn.run(app, host='127.0.0.1', port=port, log_level='warning')

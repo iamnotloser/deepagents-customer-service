@@ -32,6 +32,10 @@ def test_admin_migration_upgrade_and_downgrade(tmp_path):
         assert connection.execute("SELECT name FROM sqlite_master WHERE name='demo_products'").fetchone()
         assert connection.execute("SELECT name FROM sqlite_master WHERE name='demo_members'").fetchone()
         assert {'keywords', 'source'} <= {row[1] for row in connection.execute('PRAGMA table_info(knowledge_faq)')}
+        assert {'enabled', 'revision', 'deleted_at_ms', 'creation_key'} <= {row[1] for row in connection.execute('PRAGMA table_info(knowledge_faq)')}
+        faq_indexes = {row[1]: row[2] for row in connection.execute('PRAGMA index_list(knowledge_faq)')}
+        assert faq_indexes['ix_knowledge_faq_creation_key'] == 1
+        assert connection.execute("SELECT name FROM sqlite_master WHERE name='faq_change_events'").fetchone()
         assert 'customer_request_key' in {row[1] for row in connection.execute('PRAGMA table_info(invoice_requests)')}
         invoice_indexes = {row[1]: row[2] for row in connection.execute('PRAGMA index_list(invoice_requests)')}
         assert invoice_indexes['ix_invoice_requests_customer_request_key'] == 1
@@ -61,7 +65,7 @@ def test_logistics_migration_preserves_existing_orders(tmp_path):
     alembic('upgrade', 'head')
     with sqlite3.connect(database) as connection:
         assert connection.execute("SELECT amount, logistics_trace FROM demo_orders WHERE id='o'").fetchone() == ('12', None)
-        assert connection.execute('SELECT question, answer, keywords, source FROM knowledge_faq').fetchone() == ('existing question', 'existing answer', None, None)
+        assert connection.execute('SELECT question, answer, keywords, source, enabled, revision FROM knowledge_faq').fetchone() == ('existing question', 'existing answer', None, None, 1, 1)
         connection.execute("UPDATE demo_orders SET logistics_trace='delivered' WHERE id='o'")
     alembic('downgrade', 'c07f1a9d2b64')
     with sqlite3.connect(database) as connection:

@@ -187,6 +187,13 @@ def menu_routes(account: AdminAccount = Depends(current_admin)):
         groups.append({'id': 140, 'name': '系统', 'path': None, 'icon': 'Setting',
                        'iconType': 'library', 'permCode': 'system', 'sort': 2, 'agentCode': None,
                        'capabilities': None, 'dynamic': False, 'children': children})
+    if 'local-faq:view' in permissions:
+        groups.append({'id': 150, 'name': '知识管理', 'path': None, 'icon': 'Collection',
+                       'iconType': 'library', 'permCode': 'local-faq', 'sort': 3, 'agentCode': None,
+                       'capabilities': None, 'dynamic': False, 'children': [
+                           {'id': 151, 'name': '本地 FAQ', 'path': '/aiconfig/local-faq', 'icon': 'Document',
+                            'iconType': 'library', 'permCode': 'local-faq', 'sort': 1, 'agentCode': None,
+                            'capabilities': None, 'dynamic': False, 'children': []}]})
     return result(groups)
 
 
