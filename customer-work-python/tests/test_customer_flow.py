@@ -15,6 +15,8 @@ TEST_AVATAR_DIR = Path(tempfile.gettempdir()) / f'customer-work-test-avatars-{uu
 os.environ['AVATAR_DIR'] = TEST_AVATAR_DIR.as_posix()
 TEST_LOGIN_IMAGE_DIR = Path(tempfile.gettempdir()) / f'customer-work-test-login-images-{uuid4().hex}'
 os.environ['LOGIN_IMAGE_DIR'] = TEST_LOGIN_IMAGE_DIR.as_posix()
+TEST_SKILL_STORAGE_DIR = Path(tempfile.gettempdir()) / f'customer-work-test-skills-{uuid4().hex}'
+os.environ['SKILL_STORAGE_DIR'] = TEST_SKILL_STORAGE_DIR.as_posix()
 
 import pytest
 from fastapi import HTTPException
@@ -4658,3 +4660,159 @@ def test_system_tool_catalog_management(client):
     agent_menu = client.get('/api/menu/routes', headers=agent_auth).json()['data']
     assert all(child['path'] != '/aiconfig/system-tool'
                for group in agent_menu for child in group['children'])
+
+
+def test_skill_management_versions_upload_and_export(client):
+    import base64
+    import io
+    import zipfile
+
+    with SessionLocal() as db:
+        admin_account = AdminAccount(id='ADM-sk', username='sk-admin', password_hash='unused',
+                                     nickname='技能管理员', role='ADMIN', enabled=True, session_epoch=0)
+        agent_account = AdminAccount(id='AGT-sk', username='sk-agent', password_hash='unused',
+                                     nickname='技能坐席', role='AGENT', enabled=True, session_epoch=0)
+        db.add_all([admin_account, agent_account])
+        db.commit()
+        auth = {'Authorization': 'Bearer ' + admin_security.issue_admin_token(admin_account)}
+        agent_auth = {'Authorization': 'Bearer ' + admin_security.issue_admin_token(agent_account)}
+
+    assert client.get('/api/aiconfig/skill').status_code == 401
+    assert client.get('/api/aiconfig/skill', headers=agent_auth).status_code == 403
+    assert client.post('/api/aiconfig/skill/parse-upload', headers=agent_auth, files={
+        'file': ('guide.md', b'# guide', 'text/markdown')}).status_code == 403
+
+    parsed_md = client.post('/api/aiconfig/skill/parse-upload', headers=auth, files={
+        'file': ('guide.md', '# Guide\n内容'.encode('utf-8'), 'text/markdown')})
+    assert parsed_md.status_code == 200
+    assert parsed_md.json()['data'] == {'content': '# Guide\n内容', 'files': []}
+    assert client.post('/api/aiconfig/skill/parse-upload', headers=auth, files={
+        'file': ('empty.md', b'', 'text/markdown')}).status_code == 400
+    assert client.post('/api/aiconfig/skill/parse-upload', headers=auth, files={
+        'file': ('guide.txt', b'text', 'text/plain')}).status_code == 400
+    assert client.post('/api/aiconfig/skill/parse-upload', headers=auth, files={
+        'file': ('big.md', b'x' * (5 * 1024 * 1024 + 1), 'text/markdown')}).status_code == 400
+
+    def make_zip(entries: dict[str, bytes]) -> bytes:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, 'w') as archive:
+            for name, content in entries.items():
+                archive.writestr(name, content)
+        return buffer.getvalue()
+
+    skill_md = '---\nname: 客服技能\n---\n请按步骤处理'.encode('utf-8')
+    zip_bytes = make_zip({
+        'pack/SKILL.md': skill_md,
+        'pack/references/faq.md': b'reference',
+        'pack/scripts/run.sh': b'echo hi',
+        '__MACOSX/pack/._SKILL.md': b'junk',
+        'pack/.DS_Store': b'junk',
+        'outside/ignored.txt': b'ignored',
+    })
+    parsed_zip = client.post('/api/aiconfig/skill/parse-upload', headers=auth, files={
+        'file': ('pack.zip', zip_bytes, 'application/zip')})
+    assert parsed_zip.status_code == 200
+    parsed_data = parsed_zip.json()['data']
+    assert parsed_data['content'] == '---\nname: 客服技能\n---\n请按步骤处理'
+    assert [item['filePath'] for item in parsed_data['files']] == ['references/faq.md', 'scripts/run.sh']
+    assert base64.b64decode(parsed_data['files'][0]['contentBase64']) == b'reference'
+    assert client.post('/api/aiconfig/skill/parse-upload', headers=auth, files={
+        'file': ('no-skill.zip', make_zip({'a.txt': b'x'}), 'application/zip')}).status_code == 400
+    bad_zip = client.post('/api/aiconfig/skill/parse-upload', headers=auth, files={
+        'file': ('bad.zip', make_zip({'pack/SKILL.md': b'x', 'pack/../evil.txt': b'x'}), 'application/zip')})
+    assert bad_zip.status_code == 400 and '附属文件路径非法' in bad_zip.json()['message']
+
+    skill_code = '客服技能'
+    create_body = {'skillName': '客服技能', 'skillCode': skill_code, 'content': parsed_data['content'],
+                   'description': '处理指南', 'status': 1, 'storageTargets': ['local'],
+                   'files': parsed_data['files']}
+    created = client.post('/api/aiconfig/skill', json=create_body, headers=auth)
+    assert created.status_code == 200 and created.json()['data'] is None
+    assert client.post('/api/aiconfig/skill', json=create_body, headers=auth).status_code == 409
+    assert client.post('/api/aiconfig/skill', json={**create_body, 'skillCode': 'other',
+                      'storageTargets': ['nacos']}, headers=auth).status_code == 400
+    assert client.post('/api/aiconfig/skill', json={**create_body, 'skillCode': 'other2',
+                      'storageTargets': ['minio']}, headers=auth).status_code == 400
+    assert client.post('/api/aiconfig/skill', json={**create_body, 'skillCode': 'other3',
+                      'skillName': '  '}, headers=auth).status_code == 400
+    duplicate_files = client.post('/api/aiconfig/skill', json={
+        **create_body, 'skillCode': 'dup-files',
+        'files': [parsed_data['files'][0], parsed_data['files'][0]]}, headers=auth)
+    assert duplicate_files.status_code == 400 and '附属文件路径重复' in duplicate_files.json()['message']
+    assert client.post('/api/aiconfig/skill', json={
+        **create_body, 'skillCode': 'bad-base64',
+        'files': [{'filePath': 'a.txt', 'fileSize': 1, 'contentBase64': '***'}]}, headers=auth).status_code == 400
+    assert client.post('/api/aiconfig/skill', json={
+        **create_body, 'skillCode': 'bad-path',
+        'files': [{'filePath': '../a.txt', 'fileSize': 1, 'contentBase64': 'eA=='}]}, headers=auth).status_code == 400
+
+    listed = client.get('/api/aiconfig/skill', headers=auth).json()['data']
+    assert listed['total'] == 1
+    first = listed['list'][0]
+    assert first['skillName'] == '客服技能' and first['skillCode'] == skill_code
+    assert first['status'] == 1 and first['latestVersionNo'] == 1 and first['currentVersionId']
+    assert len(first['contentHash']) == 64 and first['storageTargets'] == ['local']
+    assert first['files'] == [{'filePath': 'references/faq.md', 'fileSize': 9},
+                              {'filePath': 'scripts/run.sh', 'fileSize': 7}]
+    assert first['createTime'] and len(first['createTime']) == 19
+    assert (TEST_SKILL_STORAGE_DIR / skill_code / 'SKILL.md').read_bytes() == skill_md
+    assert (TEST_SKILL_STORAGE_DIR / skill_code / 'references' / 'faq.md').read_bytes() == b'reference'
+
+    detail = client.get(f"/api/aiconfig/skill/{first['id']}", headers=auth)
+    assert detail.status_code == 200 and detail.json()['data']['content'] == parsed_data['content']
+    missing = client.get('/api/aiconfig/skill/99999', headers=auth)
+    assert missing.status_code == 404 and missing.json()['message'] == 'Skill 不存在: 99999'
+    versions = client.get(f"/api/aiconfig/skill/{first['id']}/versions", headers=auth).json()['data']
+    assert len(versions) == 1 and versions[0]['versionNo'] == 1
+    assert versions[0]['changeNote'] == '创建 Skill' and versions[0]['contentHash'] == first['contentHash']
+
+    download = client.get(f"/api/aiconfig/skill/{first['id']}/download", headers=auth)
+    assert download.status_code == 200
+    assert download.headers['content-type'].startswith('application/octet-stream')
+    assert "filename*=UTF-8''" in download.headers['content-disposition']
+    with zipfile.ZipFile(io.BytesIO(download.content)) as exported:
+        assert exported.read(f'{skill_code}/SKILL.md') == skill_md
+        assert exported.read(f'{skill_code}/references/faq.md') == b'reference'
+        assert exported.read(f'{skill_code}/scripts/run.sh') == b'echo hi'
+    assert client.get(f"/api/aiconfig/skill/{first['id']}/download", headers=agent_auth).status_code == 403
+
+    updated = client.put(f"/api/aiconfig/skill/{first['id']}", json={
+        'skillName': '客服技能', 'skillCode': skill_code, 'content': '# 新内容',
+        'description': '更新描述', 'status': 0, 'storageTargets': ['local'], 'files': None}, headers=auth)
+    assert updated.status_code == 200
+    after_update = client.get(f"/api/aiconfig/skill/{first['id']}", headers=auth).json()['data']
+    assert after_update['status'] == 0 and after_update['latestVersionNo'] == 2
+    assert len(after_update['files']) == 2 and after_update['contentHash'] != first['contentHash']
+    assert (TEST_SKILL_STORAGE_DIR / skill_code / 'SKILL.md').read_bytes() == '# 新内容'.encode('utf-8')
+    assert (TEST_SKILL_STORAGE_DIR / skill_code / 'references' / 'faq.md').read_bytes() == b'reference'
+    versions = client.get(f"/api/aiconfig/skill/{first['id']}/versions", headers=auth).json()['data']
+    assert [item['versionNo'] for item in versions] == [2, 1]
+    assert [item['changeNote'] for item in versions] == ['编辑 Skill', '创建 Skill']
+    assert client.get('/api/aiconfig/skill', params={'status': 0}, headers=auth).json()['data']['total'] == 1
+    assert client.get('/api/aiconfig/skill', params={'keyword': '客服'}, headers=auth).json()['data']['total'] == 1
+
+    cleared = client.put(f"/api/aiconfig/skill/{first['id']}", json={
+        'skillName': '客服技能', 'skillCode': skill_code, 'content': '# 新内容',
+        'description': '更新描述', 'status': 0, 'storageTargets': ['local'], 'files': []}, headers=auth)
+    assert cleared.status_code == 200
+    after_clear = client.get(f"/api/aiconfig/skill/{first['id']}", headers=auth).json()['data']
+    assert after_clear['files'] == [] and after_clear['latestVersionNo'] == 3
+    assert not (TEST_SKILL_STORAGE_DIR / skill_code / 'references').exists()
+    dup_update = client.put(f"/api/aiconfig/skill/{first['id']}", json={
+        'skillName': 'x', 'skillCode': 'new-code', 'content': 'body', 'storageTargets': ['local']}, headers=auth)
+    assert dup_update.status_code == 200
+    assert not (TEST_SKILL_STORAGE_DIR / skill_code).exists()
+    assert (TEST_SKILL_STORAGE_DIR / 'new-code' / 'SKILL.md').exists()
+
+    menu = client.get('/api/menu/routes', headers=auth).json()['data']
+    skill_menu = [child for group in menu for child in group['children']
+                  if child['path'] == '/aiconfig/skill']
+    assert len(skill_menu) == 1 and skill_menu[0]['name'] == 'Skill 管理'
+    agent_menu = client.get('/api/menu/routes', headers=agent_auth).json()['data']
+    assert all(child['path'] != '/aiconfig/skill' for group in agent_menu for child in group['children'])
+
+    assert client.delete(f"/api/aiconfig/skill/{first['id']}", headers=agent_auth).status_code == 403
+    assert client.delete(f"/api/aiconfig/skill/{first['id']}", headers=auth).status_code == 200
+    assert not (TEST_SKILL_STORAGE_DIR / 'new-code').exists()
+    assert client.get(f"/api/aiconfig/skill/{first['id']}", headers=auth).status_code == 404
+    assert client.delete(f"/api/aiconfig/skill/{first['id']}", headers=auth).status_code == 404

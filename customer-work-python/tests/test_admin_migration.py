@@ -49,6 +49,8 @@ def test_admin_migration_upgrade_and_downgrade(tmp_path):
         assert connection.execute("SELECT name FROM sqlite_master WHERE name='login_carousel_images'").fetchone()
         assert connection.execute("SELECT name FROM sqlite_master WHERE name='system_tools'").fetchone()
         assert {row[0] for row in connection.execute('SELECT tool_code FROM system_tools')} == {'httpclient', 'devtoolbox'}
+        for name in ('skills', 'skill_files', 'skill_versions', 'skill_version_files'):
+            assert connection.execute('SELECT name FROM sqlite_master WHERE name=?', (name,)).fetchone()
         for name in ('model_deployments', 'agent_definitions', 'runtime_selection', 'runtime_config_events'):
             assert connection.execute('SELECT name FROM sqlite_master WHERE name=?', (name,)).fetchone()
         assert connection.execute('SELECT id, default_model_id, default_agent_id, revision FROM runtime_selection').fetchone() == (1, None, None, 1)
@@ -67,7 +69,7 @@ def test_admin_migration_upgrade_and_downgrade(tmp_path):
         assert not connection.execute("SELECT name FROM sqlite_master WHERE name='admin_accounts'").fetchall()
         assert 'actor_id' not in {row[1] for row in connection.execute('PRAGMA table_info(ticket_events)')}
         assert not connection.execute("SELECT name FROM sqlite_master WHERE name IN ('after_sales_requests','invoice_requests','semantic_cache_entries','complaints','demo_products','demo_members')").fetchall()
-        assert not connection.execute("SELECT name FROM sqlite_master WHERE name IN ('subject_quota_levels','subject_quota_hits','login_carousel_images','system_tools')").fetchall()
+        assert not connection.execute("SELECT name FROM sqlite_master WHERE name IN ('subject_quota_levels','subject_quota_hits','login_carousel_images','system_tools','skills','skill_files','skill_versions','skill_version_files')").fetchall()
         assert not connection.execute("SELECT name FROM sqlite_master WHERE name IN ('model_deployments','agent_definitions','runtime_selection','runtime_config_events')").fetchall()
         assert 'level_code' not in {row[1] for row in connection.execute('PRAGMA table_info(users)')}
 

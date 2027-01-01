@@ -1,6 +1,7 @@
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, Boolean, Float, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import (BigInteger, Boolean, Float, ForeignKey, Integer, LargeBinary, Numeric, String, Text,
+                        UniqueConstraint)
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.dialects.mysql import LONGTEXT
 
@@ -492,6 +493,59 @@ class SubjectQuotaHit(Base):
     action: Mapped[str] = mapped_column(String(16), default='BLOCK')
     resource: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at_ms: Mapped[int] = mapped_column(BigInteger, index=True)
+
+
+class Skill(Base):
+    """Skill 配置：SKILL.md 正文与附属文件，变更时生成不可变版本。"""
+    __tablename__ = 'skills'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    skill_name: Mapped[str] = mapped_column(String(64))
+    skill_code: Mapped[str] = mapped_column(String(64), unique=True)
+    content: Mapped[str] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    status: Mapped[bool] = mapped_column(Boolean, default=True)
+    current_version_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    latest_version_no: Mapped[int] = mapped_column(Integer, default=0)
+    storage_targets: Mapped[str] = mapped_column(String(64), default='local')
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+    updated_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class SkillFile(Base):
+    __tablename__ = 'skill_files'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    skill_id: Mapped[int] = mapped_column(ForeignKey('skills.id'), index=True)
+    file_path: Mapped[str] = mapped_column(String(512))
+    file_size: Mapped[int] = mapped_column(BigInteger, default=0)
+    content: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class SkillVersion(Base):
+    __tablename__ = 'skill_versions'
+    __table_args__ = (UniqueConstraint('skill_id', 'version_no', name='uq_skill_version_no'),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    skill_id: Mapped[int] = mapped_column(ForeignKey('skills.id'), index=True)
+    version_no: Mapped[int] = mapped_column(Integer)
+    skill_name: Mapped[str] = mapped_column(String(64))
+    skill_code: Mapped[str] = mapped_column(String(64))
+    content: Mapped[str] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    change_note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class SkillVersionFile(Base):
+    __tablename__ = 'skill_version_files'
+    __table_args__ = (UniqueConstraint('skill_version_id', 'file_path', name='uq_skill_version_file_path'),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    skill_version_id: Mapped[int] = mapped_column(ForeignKey('skill_versions.id'), index=True)
+    file_path: Mapped[str] = mapped_column(String(512))
+    file_size: Mapped[int] = mapped_column(BigInteger, default=0)
+    content: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
 
 
 class SystemTool(Base):
