@@ -5,6 +5,7 @@ import { showToast } from 'vant'
 import { fetchMe, revokeSessions } from '@/api/auth'
 import AppTabbar from '@/components/AppTabbar.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
+import MembershipCard from '@/components/MembershipCard.vue'
 import { useAuthStore } from '@/store/auth'
 import type { UserInfo } from '@/types/api'
 import { chatSocket } from '@/utils/ws'
@@ -20,6 +21,7 @@ const loading = ref(true)
 const loadFailed = ref(false)
 const logoutAction = ref<LogoutAction | null>(null)
 const revoking = ref(false)
+const showMembership = ref(false)
 const logoutSheet = ref<HTMLElement | null>(null)
 const confirmLogoutButton = ref<HTMLButtonElement | null>(null)
 let logoutTrigger: HTMLElement | null = null
@@ -187,6 +189,12 @@ async function confirmLogout() {
           <section class="menu-section" aria-labelledby="accountInfoTitle">
             <h2 id="accountInfoTitle">账户信息</h2>
             <div class="menu-card">
+              <button type="button" class="menu-row" :aria-expanded="showMembership" @click="showMembership = !showMembership">
+                <span class="menu-icon"><van-icon name="gift-o" /></span>
+                <span class="menu-copy"><strong>会员积分（演示）</strong><small>查看本地演示会员记录</small></span>
+                <van-icon class="menu-chevron" name="arrow" />
+              </button>
+              <MembershipCard v-if="showMembership" />
               <button type="button" class="menu-row" @click="router.push('/profile/info')">
                 <span class="menu-icon"><van-icon name="contact" /></span>
                 <span class="menu-copy">

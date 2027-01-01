@@ -12,6 +12,7 @@ from .agent_tools import (customer_application_tools, customer_complaint_query_t
 from .config import settings
 from .db import SessionLocal
 from .memory import memory_store
+from .member import membership_tools
 from .model_call_recorder import ModelCallRecorder
 from .models import Knowledge, MemoryConsent, Order
 from .presentation import order_view
@@ -57,6 +58,7 @@ async def answer(user_id: str, history: list[dict], session_id: str = '', messag
              customer_price_protection_tool(user_id), customer_logistics_tool(user_id), customer_order_tool(user_id),
              customer_complaint_query_tool(user_id)]
     tools.extend(CATALOG_TOOLS)
+    tools.extend(membership_tools(user_id))
     if session_id and message_id and user_token:
         tools.extend(customer_application_tools(user_id, session_id, message_id, user_token))
         tools.append(customer_complaint_submit_tool(user_id, session_id, message_id, user_token))
@@ -64,8 +66,8 @@ async def answer(user_id: str, history: list[dict], session_id: str = '', messag
         model=model,
         tools=tools,
         system_prompt=('你是中文客服助手。请根据工具返回的事实回答，资料不足时明确说明。'
-                       '不要编造订单、退款、物流或商品结果。当前订单、商品和知识库均为演示数据，'
-                       '仅在用户明确要求时登记退换货或发票申请，申请不等于已批准、开票或发送。'
+                       '不要编造订单、退款、物流或商品结果。当前订单、商品和知识库均为演示数据，会员数据也仅供演示。'
+                       '仅在用户明确要求时登记退换货、发票或投诉申请，申请不等于已批准、开票或发送。'
                        '不要声称能执行退款。用户需要人工时提示使用页面中的转人工按钮。'),
     )
     config = {'recursion_limit': 20}

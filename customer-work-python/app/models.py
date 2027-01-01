@@ -125,6 +125,18 @@ class Complaint(Base):
     resolution: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class DemoMember(Base):
+    """Local example membership bound to one customer, never a real loyalty account."""
+    __tablename__ = 'demo_members'
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id'), primary_key=True)
+    level: Mapped[str] = mapped_column(String(80))
+    points: Mapped[int] = mapped_column(Integer)
+    points_expiring: Mapped[int] = mapped_column(Integer)
+    benefits: Mapped[str] = mapped_column(Text)
+    next_level: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    upgrade_gap: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+
+
 class Product(Base):
     """Local demonstration catalog; inventory and promotion are not live commerce data."""
     __tablename__ = 'demo_products'

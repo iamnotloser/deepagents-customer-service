@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from . import attachments, avatars, connections
 from .db import SessionLocal, get_db
 from .models import (
-    ApprovalRequest, ChatAttachment, CsatSurvey, MemoryConsent, Message, MessageFeedback, Order, SlotFillingProgress,
+    ApprovalRequest, ChatAttachment, CsatSurvey, DemoMember, MemoryConsent, Message, MessageFeedback, Order, SlotFillingProgress,
     Ticket, TicketEvent, User,
 )
 from .memory import memory_store
@@ -97,6 +97,8 @@ def register(data: Register, db: Session = Depends(get_db)):
         db.flush()
         db.add(Order(id=new_id('DEMO'), user_id=user.id, product_name='演示商品（非真实订单）',
                      amount='99.00', status='SHIPPED', created_at_ms=now_ms()))
+        db.add(DemoMember(user_id=user.id, level='演示会员', points=0, points_expiring=0,
+                          benefits='仅供演示，不提供真实会员权益。'))
         db.commit()
     except IntegrityError:
         db.rollback()

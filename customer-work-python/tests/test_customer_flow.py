@@ -2004,6 +2004,7 @@ def test_deep_agent_registers_authenticated_progress_tool(client, monkeypatch):
     assert 'query_my_order' in [item.name for item in captured['tools']]
     assert 'query_complaint' in [item.name for item in captured['tools']]
     assert {'query_product', 'recommend_products', 'check_product_stock', 'query_product_promotions'} <= {item.name for item in captured['tools']}
+    assert {'query_my_points', 'query_my_member_level'} <= {item.name for item in captured['tools']}
     assert '订单、商品和知识库均为演示数据' in captured['system_prompt']
     assert 'file_complaint' not in [item.name for item in captured['tools']]
     assert captured['history'][0]['content'] == '进度如何'
@@ -2515,6 +2516,62 @@ def test_admin_semantic_cache_board_scopes_and_eviction(client):
     assert any(child['path'] == '/ops/semantic-cache' for group in menu for child in group['children'])
     menu = client.get('/api/menu/routes', headers=agent_auth).json()['data']
     assert all(child['path'] != '/ops/semantic-cache' for group in menu for child in group['children'])
+
+
+def test_chat_agent_queries_current_demo_membership(client, monkeypatch):
+    import json
+    from types import SimpleNamespace
+    owner = signup(client, 'member-chat')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    captured = {}
+    monkeypatch.setattr(agent, 'answer', ORIGINAL_AGENT_ANSWER)
+    monkeypatch.setattr(agent, 'settings', SimpleNamespace(model_base_url='https://example.invalid/v1',
+                                                            model='test-model', model_api_key='test-only-key'))
+    monkeypatch.setattr(agent, 'ChatOpenAI', lambda **kwargs: object())
+    class FakeAgent:
+        async def ainvoke(self, data, config):
+            query = next(item for item in captured['tools'] if item.name == 'query_my_points')
+            captured['result'] = json.loads(query.invoke({}))
+            return {'messages': [SimpleNamespace(type='ai', tool_calls=[], text='演示积分为零。')]}
+    def fake_create(**kwargs):
+        captured['tools'] = kwargs['tools']
+        return FakeAgent()
+    monkeypatch.setattr(agent, 'create_deep_agent', fake_create)
+    _, bot_id = chat_exchange(client, owner, session['sessionId'], 'member-chat-msg', '我有多少积分')
+    assert bot_id and captured['result']['member']['points'] == 0
+    assert '演示' in captured['result']['note']
+
+
+def test_membership_tools_only_read_current_user_and_handle_missing_and_errors(client, monkeypatch):
+    import json
+    from decimal import Decimal
+    from app import member
+    from app.models import DemoMember
+    owner = signup(client, 'member-owner')
+    other = signup(client, 'member-other')
+    with SessionLocal() as db:
+        item = db.get(DemoMember, owner['userId'])
+        assert item and item.level == '演示会员' and item.points == 0
+        item.points = 1280
+        item.points_expiring = 200
+        item.level = '演示黄金'
+        item.benefits = '演示权益'
+        item.next_level = '演示铂金'
+        item.upgrade_gap = Decimal('500.00')
+        db.commit()
+    assert client.get('/api/customer/user/membership').status_code == 401
+    own = client.get('/api/customer/user/membership', headers=headers(owner)).json()
+    assert own['member']['points'] == 1280 and '演示' in own['note']
+    assert client.get('/api/customer/user/membership', headers=headers(other)).json()['member']['points'] == 0
+    tools = {tool.name: tool for tool in member.membership_tools(owner['userId'])}
+    assert json.loads(tools['query_my_points'].invoke({}))['member'] == {'points': 1280, 'pointsExpiring': 200}
+    level = json.loads(tools['query_my_member_level'].invoke({}))['member']
+    assert level == {'level': '演示黄金', 'benefits': '演示权益', 'nextLevel': '演示铂金', 'upgradeGap': '500.00'}
+    assert json.loads(member.membership_tools(other['userId'])[0].invoke({}))['member']['points'] == 0
+    assert json.loads(member.membership_tools('missing-user')[0].invoke({}))['member'] is None
+    monkeypatch.setattr(member, 'SessionLocal', lambda: (_ for _ in ()).throw(SQLAlchemyError('secret SQL')))
+    failure = tools['query_my_points'].invoke({})
+    assert '暂时不可用' in failure and 'secret SQL' not in failure
 
 
 def test_demo_product_seed_is_repeatable_and_does_not_overwrite(client):

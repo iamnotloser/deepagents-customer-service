@@ -21,6 +21,7 @@ const {
 }))
 
 vi.mock('@/api/auth', () => ({ fetchMe: fetchMeMock, revokeSessions: revokeSessionsMock }))
+vi.mock('@/components/MembershipCard.vue', () => ({ default: { template: '<div>会员信息</div>' } }))
 vi.mock('@/store/auth', () => ({
   useAuthStore: () => ({ nickname: 'RichardFyoung', clear: authClearMock }),
 }))
