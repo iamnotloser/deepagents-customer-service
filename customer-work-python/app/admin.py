@@ -5,12 +5,14 @@ import time
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from .admin_captcha import CaptchaStore, TTL
 from .admin_security import ROLE_PERMISSIONS, admin_from_token, authenticate, issue_admin_token
 from .db import get_db
 from .models import AdminAccount
+from .security import passwords
 
 router = APIRouter(prefix='/api')
 captcha = CaptchaStore()
@@ -63,6 +65,11 @@ class LoginInput(BaseModel):
     rememberMe: bool = False
 
 
+class ChangePasswordInput(BaseModel):
+    oldPassword: str = Field(min_length=1, max_length=64)
+    newPassword: str = Field(min_length=6, max_length=32)
+
+
 @router.post('/auth/login-captcha/challenge')
 def challenge(request: Request):
     ip, fingerprint = client_details(request)
@@ -94,6 +101,29 @@ def login(data: LoginInput, request: Request, db: Session = Depends(get_db)):
 @router.post('/auth/logout')
 def logout(account: AdminAccount = Depends(current_admin), db: Session = Depends(get_db)):
     account.session_epoch += 1
+    db.commit()
+    return result(None)
+
+
+@router.post('/auth/change-password')
+def change_password(data: ChangePasswordInput, account: AdminAccount = Depends(current_admin),
+                    db: Session = Depends(get_db)):
+    if not data.oldPassword.strip() or not data.newPassword.strip():
+        raise HTTPException(400, '密码不能为空')
+    if not passwords.verify(data.oldPassword, account.password_hash):
+        raise HTTPException(400, '原密码不正确')
+    new_hash = passwords.hash(data.newPassword)
+    updated = db.execute(
+        update(AdminAccount)
+        .where(AdminAccount.id == account.id, AdminAccount.enabled.is_(True),
+               AdminAccount.session_epoch == account.session_epoch,
+               AdminAccount.password_hash == account.password_hash)
+        .values(password_hash=new_hash, session_epoch=AdminAccount.session_epoch + 1)
+        .execution_options(synchronize_session=False)
+    )
+    if updated.rowcount != 1:
+        db.rollback()
+        raise HTTPException(401, '后台登录已失效')
     db.commit()
     return result(None)
 

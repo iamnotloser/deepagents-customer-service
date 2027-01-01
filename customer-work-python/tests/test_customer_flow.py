@@ -84,6 +84,66 @@ def test_admin_identity_is_separate_and_permissions_refresh(client):
         assert admin_security.authenticate(db, 'operator', 'long-password-123') is None
 
 
+def test_admin_change_password_verifies_old_password_and_revokes_all_sessions(client):
+    with SessionLocal() as db:
+        account = AdminAccount(id='ADM-password', username='password-operator',
+                               password_hash=passwords.hash('old-password'), nickname='坐席',
+                               role='AGENT', enabled=True, session_epoch=0)
+        db.add(account)
+        db.commit()
+        token = admin_security.issue_admin_token(account)
+        second_token = admin_security.issue_admin_token(account, remember=True)
+        ws_token, _ = admin_security.issue_agent_ws_token(account)
+
+    endpoint = '/api/auth/change-password'
+    auth = {'Authorization': token}
+    assert client.post(endpoint, json={'oldPassword': 'old-password', 'newPassword': 'new-password'}).status_code == 401
+    assert client.post(endpoint, headers=auth, json={'oldPassword': 'wrong', 'newPassword': 'new-password'}).status_code == 400
+    assert client.post(endpoint, headers=auth, json={'oldPassword': 'old-password', 'newPassword': 'short'}).status_code == 422
+    assert client.post(endpoint, headers=auth, json={'oldPassword': 'old-password', 'newPassword': '      '}).status_code == 400
+    assert client.get('/api/auth/permissions', headers=auth).status_code == 200
+
+    response = client.post(endpoint, headers=auth, json={'oldPassword': 'old-password', 'newPassword': 'new-password'})
+    assert response.status_code == 200 and response.json()['code'] == 0
+    assert response.headers['cache-control'] == 'no-store'
+    assert client.get('/api/auth/permissions', headers=auth).status_code == 401
+    assert client.get('/api/auth/permissions', headers={'Authorization': second_token}).status_code == 401
+    with SessionLocal() as db:
+        assert admin_security.authenticate(db, 'password-operator', 'old-password') is None
+        assert admin_security.authenticate(db, 'password-operator', 'new-password') is not None
+        with pytest.raises(HTTPException) as revoked:
+            admin_security.agent_from_ws_token(db, ws_token)
+        assert revoked.value.status_code == 401
+
+
+def test_admin_change_password_does_not_overwrite_a_concurrent_revocation(client, monkeypatch):
+    with SessionLocal() as db:
+        account = AdminAccount(id='ADM-race', username='race-operator',
+                               password_hash=passwords.hash('old-password'), nickname='坐席',
+                               role='AGENT', enabled=True, session_epoch=0)
+        db.add(account)
+        db.commit()
+        token = admin_security.issue_admin_token(account)
+
+    real_hash = passwords.hash
+
+    def revoke_during_hash(password):
+        encoded = real_hash(password)
+        with SessionLocal() as db:
+            account = db.get(AdminAccount, 'ADM-race')
+            account.session_epoch += 1
+            db.commit()
+        return encoded
+
+    monkeypatch.setattr(passwords, 'hash', revoke_during_hash)
+    response = client.post('/api/auth/change-password', headers={'Authorization': token},
+                           json={'oldPassword': 'old-password', 'newPassword': 'new-password'})
+    assert response.status_code == 401
+    with SessionLocal() as db:
+        assert admin_security.authenticate(db, 'race-operator', 'old-password') is not None
+        assert admin_security.authenticate(db, 'race-operator', 'new-password') is None
+
+
 def test_bootstrap_admin_creates_only_first_account_without_default_password(client, monkeypatch):
     monkeypatch.setattr('builtins.input', lambda _: 'first-admin')
     monkeypatch.setattr(bootstrap_admin, 'getpass', lambda _: 'strong-local-password')
