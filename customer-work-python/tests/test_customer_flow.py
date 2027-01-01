@@ -3782,3 +3782,212 @@ def test_user_socket_rejects_invalid_frames_and_preserves_valid_utf8_boundary(cl
     with SessionLocal() as db:
         rows = db.query(Message).filter(Message.session_id == session['sessionId'], Message.sender_type == 'USER').all()
         assert len(rows) == 1 and rows[0].content == valid
+
+
+def test_sensitive_word_admin_crud_import_export_permissions_and_menu(client):
+    with SessionLocal() as db:
+        admin_account = AdminAccount(id='ADM-sw', username='sw-admin', password_hash='unused', nickname='管理员',
+                                     role='ADMIN', enabled=True, session_epoch=0)
+        agent_account = AdminAccount(id='AGT-sw', username='sw-agent', password_hash='unused', nickname='坐席',
+                                     role='AGENT', enabled=True, session_epoch=0)
+        db.add_all([admin_account, agent_account])
+        db.commit()
+        auth = {'Authorization': admin_security.issue_admin_token(admin_account)}
+        agent_auth = {'Authorization': admin_security.issue_admin_token(agent_account)}
+    root = '/api/contentguard'
+    assert client.get(f'{root}/sensitive-word/page').status_code == 401
+    assert client.get(f'{root}/sensitive-word/page', headers=agent_auth).status_code == 403
+    assert client.get(f'{root}/sensitive-word/categories', headers=auth).json()['data'] == \
+        ['POLITICS', 'PORN', 'ABUSE', 'COMPETITOR', 'CUSTOM']
+    assert client.get(f'{root}/sensitive-word/actions', headers=auth).json()['data'] == ['BLOCK', 'MASK', 'REVIEW']
+    empty = client.get(f'{root}/sensitive-word/page', headers=auth).json()['data']
+    assert empty == {'pageNum': 1, 'pageSize': 10, 'total': 0, 'list': []}
+    payload = {'word': '测试敏感词', 'category': 'CUSTOM', 'action': 'BLOCK', 'enabled': True}
+    assert client.post(f'{root}/sensitive-word', json=payload, headers=agent_auth).status_code == 403
+    assert client.post(f'{root}/sensitive-word', json=payload, headers=auth).status_code == 200
+    duplicate = client.post(f'{root}/sensitive-word', json=payload, headers=auth)
+    assert duplicate.status_code == 409 and duplicate.json()['message'] == '该敏感词已存在'
+    assert client.post(f'{root}/sensitive-word', json={**payload, 'word': '  '}, headers=auth).status_code == 400
+    assert client.post(f'{root}/sensitive-word', json={**payload, 'word': '另词', 'category': 'BAD'}, headers=auth).status_code == 400
+    assert client.post(f'{root}/sensitive-word', json={**payload, 'word': '另词', 'action': 'DROP'}, headers=auth).status_code == 400
+    assert client.post(f'{root}/sensitive-word', json={**payload, 'word': '长' * 129}, headers=auth).status_code == 422
+    page = client.get(f'{root}/sensitive-word/page', params={'keyword': '敏感'}, headers=auth).json()['data']
+    assert page['total'] == 1
+    word_id = page['list'][0]['id']
+    assert page['list'][0] == {'id': word_id, 'word': '测试敏感词', 'category': 'CUSTOM', 'action': 'BLOCK',
+                               'enabled': True, 'createdAtMs': page['list'][0]['createdAtMs'],
+                               'updatedAtMs': page['list'][0]['updatedAtMs']}
+    assert page['list'][0]['createdAtMs'] > 0
+    assert client.get(f'{root}/sensitive-word/page', params={'status': 0}, headers=auth).json()['data']['total'] == 0
+    assert client.get(f'{root}/sensitive-word/page', params={'category': 'COMPETITOR'}, headers=auth).json()['data']['total'] == 0
+    updated = client.put(f'{root}/sensitive-word/{word_id}', json={
+        'word': '测试敏感词改', 'category': 'ABUSE', 'action': 'MASK', 'enabled': True}, headers=auth)
+    assert updated.status_code == 200
+    assert client.put(f'{root}/sensitive-word/{word_id}', json={
+        'word': '测试敏感词改', 'category': 'ABUSE', 'action': 'MASK'}, headers=agent_auth).status_code == 403
+    assert client.put(f'{root}/sensitive-word/{word_id}/enabled', params={'enabled': 'false'}, headers=auth).status_code == 200
+    disabled = client.get(f'{root}/sensitive-word/page', params={'status': 0, 'action': 'MASK'}, headers=auth).json()['data']
+    assert disabled['total'] == 1 and disabled['list'][0]['enabled'] is False
+    assert client.put(f'{root}/sensitive-word/{word_id}/enabled', params={'enabled': 'true'},
+                      headers=agent_auth).status_code == 403
+    assert client.post(f'{root}/sensitive-word/import', json=['坏行,BAD,BLOCK'], headers=auth).status_code == 400
+    assert client.post(f'{root}/sensitive-word/import', json=['坏行,CUSTOM,BAD'], headers=auth).status_code == 400
+    assert client.post(f'{root}/sensitive-word/import', json=['a,b,c,d'], headers=auth).status_code == 400
+    assert client.post(f'{root}/sensitive-word/import', json=['长' * 129], headers=auth).status_code == 400
+    assert client.post(f'{root}/sensitive-word/import', json=['x'] * 2001, headers=auth).status_code == 400
+    imported = client.post(f'{root}/sensitive-word/import', json=[
+        '', '测试敏感词改,COMPETITOR,MASK', '只有词面', ' 导入词 ,ABUSE,'], headers=auth)
+    assert imported.status_code == 200 and imported.json()['data'] == 3
+    assert client.get(f'{root}/sensitive-word/page', headers=auth).json()['data']['total'] == 3
+    assert client.post(f'{root}/sensitive-word/import', json=['', '  '], headers=auth).json()['data'] == 0
+    exported = client.get(f'{root}/sensitive-word/export', headers=auth).json()['data']
+    assert set(exported) == {'测试敏感词改,COMPETITOR,MASK', '只有词面,CUSTOM,BLOCK', '导入词,ABUSE,BLOCK'}
+    assert client.delete(f'{root}/sensitive-word/{word_id}', headers=agent_auth).status_code == 403
+    assert client.delete(f'{root}/sensitive-word/{word_id}', headers=auth).status_code == 200
+    assert client.delete(f'{root}/sensitive-word/{word_id}', headers=auth).status_code == 404
+    assert client.put(f'{root}/sensitive-word/999999', json=payload, headers=auth).status_code == 404
+    assert client.put(f'{root}/sensitive-word/999999/enabled', params={'enabled': 'true'}, headers=auth).status_code == 404
+    menu = client.get('/api/menu/routes', headers=auth).json()['data']
+    paths = [child['path'] for group in menu for child in group['children']]
+    assert '/contentguard/sensitive-word' in paths and '/contentguard/hit-log' in paths
+    agent_paths = [child['path'] for group in client.get('/api/menu/routes', headers=agent_auth).json()['data']
+                   for child in group['children']]
+    assert '/contentguard/sensitive-word' not in agent_paths and '/contentguard/hit-log' not in agent_paths
+    assert client.get(f'{root}/hit-log/page', headers=agent_auth).status_code == 403
+    assert client.get(f'{root}/hit-log/stats', headers=agent_auth).status_code == 403
+
+
+def test_sensitive_words_block_mask_and_review_customer_chat(client, monkeypatch):
+    import json
+    from app.models import Message, SensitiveWord, SensitiveWordHitLog
+    from app.sensitive_words import BLOCKED_INPUT_MESSAGE, BLOCKED_OUTPUT
+    with SessionLocal() as db:
+        db.add_all([
+            SensitiveWord(word='违禁词', category='CUSTOM', action='BLOCK', enabled=True,
+                          created_at_ms=1, updated_at_ms=1),
+            SensitiveWord(word='竞品名', category='COMPETITOR', action='MASK', enabled=True,
+                          created_at_ms=1, updated_at_ms=1),
+            SensitiveWord(word='复核词', category='ABUSE', action='REVIEW', enabled=True,
+                          created_at_ms=1, updated_at_ms=1),
+            SensitiveWord(word='停用词', category='CUSTOM', action='BLOCK', enabled=False,
+                          created_at_ms=1, updated_at_ms=1),
+        ])
+        db.commit()
+    user = signup(client, 'sensitive-user')
+    session = client.post('/api/customer/user/sessions', headers=headers(user)).json()
+    received = []
+    replies = []
+    async def answer(user_id, history, *_context):
+        received.append(history[-1]['content'])
+        return replies.pop(0)
+    monkeypatch.setattr(agent, 'answer', answer)
+
+    def chat(client_msg_id: str, content: str):
+        with client.websocket_connect('/ws/user?token=' + user['token']) as ws:
+            ws.send_json({'type': 'chat', 'data': {'sessionId': session['sessionId'], 'content': content,
+                                                   'clientMsgId': client_msg_id}})
+            first = ws.receive_json()
+            if first['type'] == 'error':
+                return first
+            assert first['type'] == 'chat_accepted'
+            second = ws.receive_json()
+            return second
+
+    blocked = chat('sw-1', '请介绍一下违禁词')
+    assert blocked['type'] == 'error' and blocked['data']['code'] == 'SENSITIVE_CONTENT'
+    assert blocked['data']['message'] == BLOCKED_INPUT_MESSAGE and blocked['data']['acceptance'] == 'REJECTED'
+    assert received == []
+    replies.extend(['正常回复'])
+    masked = chat('sw-2', '你们和竞品名比如何')
+    assert masked['type'] == 'chat_done' and masked['data']['content'] == '正常回复'
+    assert received[-1] == '你们和***比如何'
+    replies.extend(['另一个回复'])
+    reviewed = chat('sw-3', '提到复核词')
+    assert reviewed['type'] == 'chat_done' and reviewed['data']['content'] == '另一个回复'
+    assert received[-1] == '提到复核词'
+    replies.extend(['输出包含违禁词'])
+    out_blocked = chat('sw-4', '普通问题')
+    assert out_blocked['type'] == 'chat_done' and out_blocked['data']['content'] == BLOCKED_OUTPUT
+    replies.extend(['向你推荐竞品名'])
+    out_masked = chat('sw-5', '再问一个')
+    assert out_masked['type'] == 'chat_done' and out_masked['data']['content'] == '向你推荐***'
+    replies.extend(['说明里包含复核词'])
+    out_reviewed = chat('sw-6', '最后一个问题')
+    assert out_reviewed['type'] == 'chat_done' and out_reviewed['data']['content'] == '说明里包含复核词'
+    replies.extend(['停用词不会被拦截'])
+    skipped = chat('sw-7', '停用词测试')
+    assert skipped['type'] == 'chat_done' and skipped['data']['content'] == '停用词不会被拦截'
+    with SessionLocal() as db:
+        user_messages = db.query(Message).filter(Message.session_id == session['sessionId'],
+                                                 Message.sender_type == 'USER').order_by(Message.id).all()
+        assert [item.content for item in user_messages] == [
+            '你们和***比如何', '提到复核词', '普通问题', '再问一个', '最后一个问题', '停用词测试']
+        logs = db.query(SensitiveWordHitLog).order_by(SensitiveWordHitLog.id).all()
+        assert [(item.direction, item.action, json.loads(item.words_json), item.hit_count, item.agent_name)
+                for item in logs] == [
+            ('INBOUND', 'BLOCK', ['违禁词'], 1, None),
+            ('INBOUND', 'MASK', ['竞品名'], 1, None),
+            ('INBOUND', 'REVIEW', ['复核词'], 1, None),
+            ('OUTBOUND', 'BLOCK', ['违禁词'], 1, '客服助手'),
+            ('OUTBOUND', 'MASK', ['竞品名'], 1, '客服助手'),
+            ('OUTBOUND', 'REVIEW', ['复核词'], 1, '客服助手'),
+        ]
+        assert logs[0].session_id == session['sessionId'] and logs[0].user_id == user['userId']
+        assert logs[0].snippet == '请介绍一下违禁词'
+        assert json.loads(logs[4].categories_json) == ['COMPETITOR']
+
+
+def test_sensitive_hit_log_page_and_stats_filters(client):
+    from datetime import datetime, timedelta, timezone
+    from app.models import AdminAccount, SensitiveWordHitLog
+    tz = timezone(timedelta(hours=8))
+    def ms(day: int, hour: int):
+        return int(datetime(2026, 1, day, hour, tzinfo=tz).timestamp() * 1000)
+    with SessionLocal() as db:
+        db.add_all([
+            AdminAccount(id='ADM-hit', username='hit-admin', password_hash='unused', nickname='管理员',
+                         role='ADMIN', enabled=True, session_epoch=0),
+            SensitiveWordHitLog(direction='INBOUND', action='BLOCK', words_json='["违禁词","竞品名"]',
+                words_text='违禁词,竞品名', categories_json='["CUSTOM","COMPETITOR"]', hit_count=2,
+                agent_name=None, session_id='S-1', user_id='U-1', snippet='输入片段', created_at_ms=ms(1, 10)),
+            SensitiveWordHitLog(direction='OUTBOUND', action='MASK', words_json='["违禁词"]',
+                words_text='违禁词', categories_json='["CUSTOM"]', hit_count=1, agent_name='客服助手',
+                session_id='S-1', user_id='U-1', snippet='输出片段', created_at_ms=ms(1, 11)),
+            SensitiveWordHitLog(direction='INBOUND', action='REVIEW', words_json='["复核词"]',
+                words_text='复核词', categories_json='["ABUSE"]', hit_count=1, agent_name=None,
+                session_id='S-2', user_id='U-2', snippet='另一片段', created_at_ms=ms(2, 9)),
+        ])
+        db.commit()
+        auth = {'Authorization': admin_security.issue_admin_token(db.get(AdminAccount, 'ADM-hit'))}
+    page = client.get('/api/contentguard/hit-log/page', headers=auth).json()['data']
+    assert page['total'] == 3
+    assert [item['id'] for item in page['list']] == [3, 2, 1]
+    assert page['list'][0]['words'] == ['复核词'] and page['list'][0]['categories'] == ['ABUSE']
+    assert client.get('/api/contentguard/hit-log/page', params={'direction': 'INBOUND'},
+                      headers=auth).json()['data']['total'] == 2
+    assert client.get('/api/contentguard/hit-log/page', params={'action': 'MASK'},
+                      headers=auth).json()['data']['list'][0]['agentName'] == '客服助手'
+    assert client.get('/api/contentguard/hit-log/page', params={'keyword': '竞品'},
+                      headers=auth).json()['data']['total'] == 1
+    assert client.get('/api/contentguard/hit-log/page', params={'sessionId': 'S-2'},
+                      headers=auth).json()['data']['total'] == 1
+    assert client.get('/api/contentguard/hit-log/page', params={'startMs': ms(1, 10), 'endMs': ms(1, 11)},
+                      headers=auth).json()['data']['total'] == 2
+    assert client.get('/api/contentguard/hit-log/page', params={'pageNum': 2, 'pageSize': 2},
+                      headers=auth).json()['data']['list'][0]['id'] == 1
+    stats = client.get('/api/contentguard/hit-log/stats', headers=auth).json()['data']
+    assert stats['total'] == 4 and stats['trendGranularity'] == 'day'
+    assert stats['byAction'] == [{'label': 'BLOCK', 'total': 2}, {'label': 'MASK', 'total': 1},
+                                 {'label': 'REVIEW', 'total': 1}]
+    assert stats['byDirection'] == [{'label': 'INBOUND', 'total': 3}, {'label': 'OUTBOUND', 'total': 1}]
+    assert stats['topWords'] == [{'label': '违禁词', 'total': 2}, {'label': '复核词', 'total': 1},
+                                 {'label': '竞品名', 'total': 1}]
+    assert stats['trend'] == [{'label': '2026-01-01', 'total': 3}, {'label': '2026-01-02', 'total': 1}]
+    hour_stats = client.get('/api/contentguard/hit-log/stats', params={
+        'startMs': ms(1, 10), 'endMs': ms(1, 12)}, headers=auth).json()['data']
+    assert hour_stats['trendGranularity'] == 'hour'
+    assert hour_stats['trend'] == [{'label': '2026-01-01 10:00', 'total': 2},
+                                   {'label': '2026-01-01 11:00', 'total': 1}]
+    filtered = client.get('/api/contentguard/hit-log/stats', params={'direction': 'OUTBOUND'},
+                          headers=auth).json()['data']
+    assert filtered['total'] == 1 and filtered['byAction'] == [{'label': 'MASK', 'total': 1}]

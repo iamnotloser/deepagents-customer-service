@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.dialects.mysql import LONGTEXT
 
@@ -301,6 +301,33 @@ class ManagedKnowledgeProjectionDocument(Base):
     content: Mapped[str] = mapped_column(Text().with_variant(LONGTEXT(), 'mysql'))
     content_hash: Mapped[str] = mapped_column(String(64))
     source_name: Mapped[str] = mapped_column(String(128))
+
+
+class SensitiveWord(Base):
+    __tablename__ = 'sensitive_words'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    word: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    category: Mapped[str] = mapped_column(String(32))
+    action: Mapped[str] = mapped_column(String(16))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+    updated_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class SensitiveWordHitLog(Base):
+    __tablename__ = 'sensitive_word_hit_logs'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    direction: Mapped[str] = mapped_column(String(16))
+    action: Mapped[str] = mapped_column(String(16))
+    words_json: Mapped[str] = mapped_column(Text)
+    words_text: Mapped[str] = mapped_column(String(1024))
+    categories_json: Mapped[str] = mapped_column(Text)
+    hit_count: Mapped[int] = mapped_column(Integer)
+    agent_name: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    session_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    user_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    snippet: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger, index=True)
 
 
 class PromptVersionRecord(Base):

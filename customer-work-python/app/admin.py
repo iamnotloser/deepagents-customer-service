@@ -205,6 +205,19 @@ def menu_routes(account: AdminAccount = Depends(current_admin)):
         groups.append({'id': 150, 'name': '知识管理', 'path': None, 'icon': 'Collection',
                        'iconType': 'library', 'permCode': 'local-faq', 'sort': 3, 'agentCode': None,
                        'capabilities': None, 'dynamic': False, 'children': children})
+    if 'sensitive-word:view' in permissions or 'sensitive-hit-log:view' in permissions:
+        children = []
+        if 'sensitive-word:view' in permissions:
+            children.append({'id': 161, 'name': '敏感词库', 'path': '/contentguard/sensitive-word',
+                             'icon': 'Filter', 'iconType': 'library', 'permCode': 'sensitive-word', 'sort': 1,
+                             'agentCode': None, 'capabilities': None, 'dynamic': False, 'children': []})
+        if 'sensitive-hit-log:view' in permissions:
+            children.append({'id': 162, 'name': '命中看板', 'path': '/contentguard/hit-log', 'icon': 'DataLine',
+                             'iconType': 'library', 'permCode': 'sensitive-hit-log', 'sort': 2,
+                             'agentCode': None, 'capabilities': None, 'dynamic': False, 'children': []})
+        groups.append({'id': 160, 'name': '内容风控', 'path': None, 'icon': 'Warning',
+                       'iconType': 'library', 'permCode': 'contentguard', 'sort': 4, 'agentCode': None,
+                       'capabilities': None, 'dynamic': False, 'children': children})
     return result(groups)
 
 

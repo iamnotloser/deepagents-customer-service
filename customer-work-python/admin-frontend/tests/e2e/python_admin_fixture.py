@@ -17,7 +17,7 @@ from app import admin_captcha
 from app.db import Base, SessionLocal, engine
 from app.main import app
 from app.faq_recall import search_faq
-from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, Complaint, CsatSurvey, InvoiceRequest, Message, ModelCallObservation, Order, PromptVersionRecord, SemanticCacheEntry, Ticket, User
+from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, Complaint, CsatSurvey, InvoiceRequest, Message, ModelCallObservation, Order, PromptVersionRecord, SemanticCacheEntry, SensitiveWord, SensitiveWordHitLog, Ticket, User
 from app.agent import SYSTEM_PROMPT
 from app.prompt_versions import fingerprint
 from app.security import passwords
@@ -73,6 +73,18 @@ with SessionLocal() as db:
                             length=len('你是旧版中文客服助手。'), captured_at_ms=current_ms - 5000),
         PromptVersionRecord(fingerprint=fingerprint(SYSTEM_PROMPT), content=SYSTEM_PROMPT,
                             length=len(SYSTEM_PROMPT), captured_at_ms=current_ms - 1000),
+        SensitiveWord(word='测试词A', category='CUSTOM', action='BLOCK', enabled=True,
+                      created_at_ms=current_ms - 900, updated_at_ms=current_ms - 900),
+        SensitiveWord(word='竞品词B', category='COMPETITOR', action='MASK', enabled=True,
+                      created_at_ms=current_ms - 800, updated_at_ms=current_ms - 800),
+        SensitiveWordHitLog(direction='INBOUND', action='BLOCK', words_json='["测试词A"]',
+                            words_text='测试词A', categories_json='["CUSTOM"]', hit_count=1,
+                            agent_name=None, session_id='联调会话1', user_id='U-1001',
+                            snippet='包含测试词A的消息', created_at_ms=current_ms - 300),
+        SensitiveWordHitLog(direction='OUTBOUND', action='MASK', words_json='["竞品词B","测试词A"]',
+                            words_text='竞品词B,测试词A', categories_json='["COMPETITOR","CUSTOM"]',
+                            hit_count=2, agent_name='客服助手', session_id='联调会话1', user_id='U-1001',
+                            snippet='模型输出片段', created_at_ms=current_ms - 200),
     ])
     db.commit()
     db.add(Complaint(id='CP-integration', user_id='U-test', session_id='S-test', message_id='MSG-test',

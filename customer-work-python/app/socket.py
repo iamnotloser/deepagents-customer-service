@@ -12,6 +12,7 @@ from .db import SessionLocal
 from .models import Message, SlotFillingProgress, Ticket, TicketEvent
 from .presentation import message_view
 from .security import user_from_token
+from .sensitive_words import BLOCKED_INPUT_MESSAGE, BLOCKED_OUTPUT, evaluate_text
 
 router = APIRouter()
 MAX_CHAT_BYTES = 65535
@@ -102,6 +103,15 @@ async def user_socket(ws: WebSocket):
                     'sessionId': session_id if valid_chat_key(session_id, 40) else None,
                     'clientMsgId': client_id if valid_chat_key(client_id, 80) else None, 'acceptance': 'REJECTED'}})
                 continue
+            with SessionLocal() as db:
+                inbound_action, checked_content = evaluate_text(db, content, 'INBOUND', session_id, user_id)
+            if inbound_action == 'BLOCK':
+                await ws.send_json({'type': 'error', 'data': {'code': 'SENSITIVE_CONTENT',
+                    'message': BLOCKED_INPUT_MESSAGE, 'sessionId': session_id, 'clientMsgId': client_id,
+                    'acceptance': 'REJECTED'}})
+                continue
+            if checked_content is not None:
+                content = checked_content
             with SessionLocal() as db:
                 ticket = db.scalar(select(Ticket).where(Ticket.session_id == session_id, Ticket.user_id == user_id).with_for_update())
                 if ticket is None or ticket.status not in ('AI_SERVING', 'WAITING_AGENT', 'PROCESSING', 'ON_HOLD'):
@@ -194,6 +204,11 @@ async def user_socket(ws: WebSocket):
                         await ws.send_json({'type': 'system', 'data': {'content': '当前会话已转人工，请等待客服处理。',
                             'sessionId': session_id, 'ticketId': ticket_id, 'ts': now_ms()}})
                         continue
+                    outbound_action, checked_reply = evaluate_text(db, reply, 'OUTBOUND', session_id, user_id)
+                    if outbound_action == 'BLOCK':
+                        reply = BLOCKED_OUTPUT
+                    elif checked_reply is not None:
+                        reply = checked_reply
                     bot = Message(message_id=new_id('MSG'), session_id=session_id, ticket_id=ticket_id,
                                   sender_type='BOT', sender_id=None, content=reply, created_at_ms=now_ms())
                     db.add(bot)
