@@ -1,4 +1,4 @@
-"""Local PUSH knowledge ingestion; snapshots are stored but not yet published to customer search."""
+"""Local PUSH knowledge ingestion and publication to the customer search copy."""
 import hashlib
 import json
 from datetime import datetime
@@ -6,9 +6,9 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -16,9 +16,12 @@ from .admin import require_permission, result
 from .admin_security import has_permission
 from .customer import now_ms
 from .db import get_db
-from .models import (AdminAccount, ManagedKnowledgeBase, ManagedKnowledgeDocument, ManagedKnowledgeRevision,
+from .models import (AdminAccount, ManagedKnowledgeBase, ManagedKnowledgeDocument,
+                     ManagedKnowledgeProjection, ManagedKnowledgeProjectionDocument, ManagedKnowledgeRevision,
                      ManagedKnowledgeSource, ManagedKnowledgeSyncRun, ManagedKnowledgeVersion,
                      ManagedKnowledgeVersionDocument)
+
+MAX_PREVIEW_CHARS = 4000
 
 router = APIRouter(prefix='/api/ops/managed-knowledge')
 can_view = require_permission('knowledge-base:view', '没有知识库查看权限')
@@ -134,7 +137,7 @@ def source_view(item: ManagedKnowledgeSource) -> dict:
             'revision': item.revision}
 
 
-def run_view(item: ManagedKnowledgeSyncRun, version: ManagedKnowledgeVersion) -> dict:
+def run_view(item: ManagedKnowledgeSyncRun, version: ManagedKnowledgeVersion, published: bool = False) -> dict:
     return {'id': item.id, 'sourceId': item.source_id, 'requestId': item.request_id,
             'syncMode': 'FULL' if item.full_snapshot else 'INCREMENTAL', 'status': 'SUCCEEDED',
             'checkpointBefore': item.checkpoint_before, 'checkpointAfter': item.checkpoint_after,
@@ -142,7 +145,55 @@ def run_view(item: ManagedKnowledgeSyncRun, version: ManagedKnowledgeVersion) ->
             'deletedCount': item.deleted_count, 'unchangedCount': item.unchanged_count,
             'activeDocumentCount': item.active_document_count, 'duplicateContentCount': item.duplicate_content_count,
             'qualityScore': str(item.quality_score), 'knowledgeBaseVersionId': item.version_id,
-            'snapshotHash': version.snapshot_hash, 'published': False, 'createdAtMs': item.created_at_ms}
+            'snapshotHash': version.snapshot_hash, 'published': published, 'createdAtMs': item.created_at_ms}
+
+
+def projection_view(item: ManagedKnowledgeProjection, version: ManagedKnowledgeVersion | None) -> dict:
+    return {'id': item.id, 'baseId': item.base_id, 'versionId': item.version_id,
+            'versionNo': version.version_no if version else None,
+            'projectedDocumentCount': item.projected_document_count,
+            'skippedDocumentCount': item.skipped_document_count, 'projectedBy': item.projected_by,
+            'projectedAtMs': item.projected_at_ms, 'revision': item.revision}
+
+
+def is_public_revision(revision: ManagedKnowledgeRevision | None) -> bool:
+    if not revision or revision.operation != 'UPSERT' or revision.content is None:
+        return False
+    try:
+        return json.loads(revision.acl_json).get('mode') == 'PUBLIC'
+    except (ValueError, AttributeError):
+        return False
+
+
+def projectable(document: ManagedKnowledgeDocument, source: ManagedKnowledgeSource,
+                revision: ManagedKnowledgeRevision, current: ManagedKnowledgeRevision | None) -> bool:
+    # 只在快照修订与当前修订都仍为公开可用时才投影到客服检索副本。
+    return (source.status == 1 and not document.deleted and is_public_revision(revision)
+            and is_public_revision(current))
+
+
+def version_rows(db: Session, base_id: int, version_id: int) -> tuple[ManagedKnowledgeVersion, list]:
+    version = db.scalar(select(ManagedKnowledgeVersion).where(ManagedKnowledgeVersion.id == version_id,
+                                                             ManagedKnowledgeVersion.base_id == base_id))
+    if not version:
+        raise HTTPException(404, '知识库版本不存在')
+    rows = db.execute(select(ManagedKnowledgeVersionDocument, ManagedKnowledgeDocument,
+                             ManagedKnowledgeSource, ManagedKnowledgeRevision)
+        .join(ManagedKnowledgeDocument, ManagedKnowledgeDocument.id == ManagedKnowledgeVersionDocument.document_id)
+        .join(ManagedKnowledgeSource, ManagedKnowledgeSource.id == ManagedKnowledgeDocument.source_id)
+        .join(ManagedKnowledgeRevision, ManagedKnowledgeRevision.id == ManagedKnowledgeVersionDocument.revision_id)
+        .where(ManagedKnowledgeVersionDocument.version_id == version.id, ManagedKnowledgeSource.base_id == base_id)
+        .order_by(ManagedKnowledgeSource.id, ManagedKnowledgeDocument.external_key)).all()
+    return version, rows
+
+
+def row_current_revision(db: Session, document: ManagedKnowledgeDocument) -> ManagedKnowledgeRevision | None:
+    return db.get(ManagedKnowledgeRevision, document.current_revision_id) if document.current_revision_id else None
+
+
+def row_projectable(db: Session, document: ManagedKnowledgeDocument, source: ManagedKnowledgeSource,
+                    revision: ManagedKnowledgeRevision) -> bool:
+    return projectable(document, source, revision, row_current_revision(db, document))
 
 
 @router.post('/bases')
@@ -404,10 +455,13 @@ def sync(base_id: int, source_id: int, data: Sync, account: AdminAccount = Depen
 def versions(base_id: int, _account: AdminAccount = Depends(can_view), db: Session = Depends(get_db)):
     if not db.get(ManagedKnowledgeBase, base_id):
         raise HTTPException(404, '知识库不存在')
+    projection = db.scalar(select(ManagedKnowledgeProjection).where(ManagedKnowledgeProjection.base_id == base_id))
+    published_id = projection.version_id if projection else None
     rows = db.scalars(select(ManagedKnowledgeVersion).where(ManagedKnowledgeVersion.base_id == base_id)
                       .order_by(ManagedKnowledgeVersion.version_no.desc()).limit(100)).all()
     return result([{'id': item.id, 'versionNo': item.version_no, 'documentCount': item.document_count,
-                    'snapshotHash': item.snapshot_hash, 'createdAtMs': item.created_at_ms, 'published': False} for item in rows])
+                    'snapshotHash': item.snapshot_hash, 'createdAtMs': item.created_at_ms,
+                    'published': item.id == published_id} for item in rows])
 
 
 @router.get('/bases/{base_id}/sources/{source_id}/runs')
@@ -416,7 +470,111 @@ def runs(base_id: int, source_id: int, _account: AdminAccount = Depends(can_view
                                                              ManagedKnowledgeSource.base_id == base_id))
     if not source:
         raise HTTPException(404, '知识源不存在')
+    projection = db.scalar(select(ManagedKnowledgeProjection).where(ManagedKnowledgeProjection.base_id == base_id))
+    published_id = projection.version_id if projection else None
     rows = db.execute(select(ManagedKnowledgeSyncRun, ManagedKnowledgeVersion)
         .join(ManagedKnowledgeVersion, ManagedKnowledgeVersion.id == ManagedKnowledgeSyncRun.version_id)
         .where(ManagedKnowledgeSyncRun.source_id == source_id).order_by(ManagedKnowledgeSyncRun.id.desc()).limit(100)).all()
-    return result([run_view(run, version) for run, version in rows])
+    return result([run_view(run, version, version.id == published_id) for run, version in rows])
+
+
+@router.get('/bases/{base_id}/versions/{version_id}/publish-check')
+def publish_check(base_id: int, version_id: int, _account: AdminAccount = Depends(can_view),
+                  db: Session = Depends(get_db)):
+    if not db.get(ManagedKnowledgeBase, base_id):
+        raise HTTPException(404, '知识库不存在')
+    version, rows = version_rows(db, base_id, version_id)
+    searchable = sum(1 for _, document, source, revision in rows
+                     if row_projectable(db, document, source, revision))
+    return result({'versionId': version.id, 'versionNo': version.version_no,
+                   'searchableDocumentCount': searchable, 'skippedDocumentCount': len(rows) - searchable,
+                   'ready': searchable > 0})
+
+
+@router.post('/bases/{base_id}/versions/{version_id}/publish')
+def publish(base_id: int, version_id: int, account: AdminAccount = Depends(can_edit),
+            db: Session = Depends(get_db)):
+    account = lock_account(db, account, 'knowledge-base:edit')
+    base = lock_base(db, base_id)
+    if base.status != 1:
+        raise HTTPException(409, '知识库已停用')
+    version, rows = version_rows(db, base_id, version_id)
+    selected = []
+    for _, document, source, revision in rows:
+        if row_projectable(db, document, source, revision):
+            selected.append((document, source, revision))
+    timestamp = now_ms()
+    projection = db.scalar(select(ManagedKnowledgeProjection)
+                           .where(ManagedKnowledgeProjection.base_id == base_id).with_for_update())
+    if projection is None:
+        projection = ManagedKnowledgeProjection(base_id=base_id, version_id=version.id,
+            projected_document_count=len(selected), skipped_document_count=len(rows) - len(selected),
+            projected_by=account.id, projected_at_ms=timestamp, revision=1)
+        db.add(projection)
+        db.flush()
+    else:
+        projection.version_id = version.id
+        projection.projected_document_count = len(selected)
+        projection.skipped_document_count = len(rows) - len(selected)
+        projection.projected_by = account.id
+        projection.projected_at_ms = timestamp
+        projection.revision += 1
+        db.execute(delete(ManagedKnowledgeProjectionDocument)
+                   .where(ManagedKnowledgeProjectionDocument.projection_id == projection.id))
+    db.add_all([ManagedKnowledgeProjectionDocument(projection_id=projection.id, source_id=source.id,
+        external_id=document.external_id, revision_id=revision.id, title=revision.title or document.external_id,
+        content=revision.content, content_hash=revision.content_hash, source_name=source.name)
+        for document, source, revision in selected])
+    db.commit()
+    return result(projection_view(projection, version))
+
+
+@router.get('/bases/{base_id}/projections')
+def projections(base_id: int, _account: AdminAccount = Depends(can_view), db: Session = Depends(get_db)):
+    if not db.get(ManagedKnowledgeBase, base_id):
+        raise HTTPException(404, '知识库不存在')
+    projection = db.scalar(select(ManagedKnowledgeProjection).where(ManagedKnowledgeProjection.base_id == base_id))
+    if not projection:
+        return result([])
+    return result([projection_view(projection, db.get(ManagedKnowledgeVersion, projection.version_id))])
+
+
+@router.get('/bases/{base_id}/versions/{version_id}/documents')
+def version_documents(base_id: int, version_id: int, pageNum: int = Query(default=1, ge=1),
+                      pageSize: int = Query(default=20, ge=1, le=100),
+                      _account: AdminAccount = Depends(can_view), db: Session = Depends(get_db)):
+    if not db.get(ManagedKnowledgeBase, base_id):
+        raise HTTPException(404, '知识库不存在')
+    _, rows = version_rows(db, base_id, version_id)
+    start = (pageNum - 1) * pageSize
+    page_rows = rows[start:start + pageSize]
+    items = []
+    for link, document, source, revision in page_rows:
+        try:
+            acl_mode = json.loads(revision.acl_json).get('mode')
+        except (ValueError, AttributeError):
+            acl_mode = None
+        items.append({'documentId': document.id, 'sourceId': source.id, 'externalId': document.external_id,
+                      'revisionId': revision.id, 'operation': revision.operation, 'title': revision.title,
+                      'contentHash': revision.content_hash, 'sourceUri': revision.source_uri,
+                      'sourceVersion': revision.source_version, 'aclMode': acl_mode,
+                      'projectable': row_projectable(db, document, source, revision)})
+    return result({'pageNum': pageNum, 'pageSize': pageSize, 'total': len(rows), 'list': items})
+
+
+@router.get('/bases/{base_id}/versions/{version_id}/documents/{revision_id}/preview')
+def preview_document(base_id: int, version_id: int, revision_id: int,
+                     _account: AdminAccount = Depends(can_view), db: Session = Depends(get_db)):
+    if not db.get(ManagedKnowledgeBase, base_id):
+        raise HTTPException(404, '知识库不存在')
+    version, rows = version_rows(db, base_id, version_id)
+    for _, document, source, revision in rows:
+        if revision.id == revision_id:
+            content = revision.content or ''
+            return result({'versionId': version.id, 'revisionId': revision.id, 'documentId': document.id,
+                'sourceId': source.id, 'externalId': document.external_id, 'title': revision.title or '',
+                'content': content[:MAX_PREVIEW_CHARS], 'truncated': len(content) > MAX_PREVIEW_CHARS,
+                'sourceVersion': revision.source_version, 'sourceUri': revision.source_uri,
+                'aclMode': json.loads(revision.acl_json).get('mode') if revision.acl_json else None,
+                'projectable': row_projectable(db, document, source, revision)})
+    raise HTTPException(404, '版本中没有该文档修订')

@@ -277,6 +277,32 @@ class ManagedKnowledgeSyncRun(Base):
     created_at_ms: Mapped[int] = mapped_column(BigInteger)
 
 
+class ManagedKnowledgeProjection(Base):
+    __tablename__ = 'managed_knowledge_projections'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    base_id: Mapped[int] = mapped_column(ForeignKey('managed_knowledge_bases.id'), unique=True, index=True)
+    version_id: Mapped[int] = mapped_column(ForeignKey('managed_knowledge_versions.id'))
+    projected_document_count: Mapped[int] = mapped_column(Integer)
+    skipped_document_count: Mapped[int] = mapped_column(Integer)
+    projected_by: Mapped[str] = mapped_column(String(64))
+    projected_at_ms: Mapped[int] = mapped_column(BigInteger)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class ManagedKnowledgeProjectionDocument(Base):
+    __tablename__ = 'managed_knowledge_projection_documents'
+    __table_args__ = (UniqueConstraint('projection_id', 'revision_id', name='uq_knowledge_projection_revision'),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    projection_id: Mapped[int] = mapped_column(ForeignKey('managed_knowledge_projections.id'), index=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey('managed_knowledge_sources.id'))
+    external_id: Mapped[str] = mapped_column(String(512))
+    revision_id: Mapped[int] = mapped_column(ForeignKey('managed_knowledge_revisions.id'))
+    title: Mapped[str] = mapped_column(String(512))
+    content: Mapped[str] = mapped_column(Text().with_variant(LONGTEXT(), 'mysql'))
+    content_hash: Mapped[str] = mapped_column(String(64))
+    source_name: Mapped[str] = mapped_column(String(128))
+
+
 class MemoryConsent(Base):
     __tablename__ = 'memory_consent'
     user_id: Mapped[str] = mapped_column(ForeignKey('users.id'), primary_key=True)

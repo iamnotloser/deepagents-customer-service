@@ -1,18 +1,22 @@
 import { expect, test } from './fixtures/adminTestFixture'
 
-test('管理员可创建知识库、知识源并分批同步，失败重试沿用请求编号', async ({ page }) => {
+test('管理员可创建知识库、知识源、同步并发布版本，失败重试沿用请求编号', async ({ page }) => {
   await page.route('**/api/auth/permissions', (route) => route.fulfill({ json: {
     code: 0, data: ['knowledge-base:view', 'knowledge-base:edit', 'knowledge-base:source-sync'],
   } }))
   const now = 1767225600000
   let base: Record<string, unknown> | null = null
   let source: Record<string, unknown> | null = null
+  let projection: Record<string, unknown> | null = null
   const versions: Record<string, unknown>[] = []
   const runs: Record<string, unknown>[] = []
   const baseRequestIds: string[] = []
   const syncBodies: Record<string, unknown>[] = []
   let baseAttempts = 0
   let syncAttempts = 0
+  const versionDocument = { documentId: 3, sourceId: 2, externalId: 'doc-1', revisionId: 30,
+    operation: 'UPSERT', title: '退货政策', contentHash: 'content-hash', sourceUri: null,
+    sourceVersion: null, aclMode: 'PUBLIC', projectable: true }
   await page.route('**/api/ops/managed-knowledge**', (route) => {
     const req = route.request()
     const url = new URL(req.url())
@@ -56,13 +60,34 @@ test('管理员可创建知识库、知识源并分批同步，失败重试沿�
     if (path === '/bases/1/versions') {
       return route.fulfill({ json: { code: 0, data: versions } })
     }
+    if (path === '/bases/1/projections') {
+      return route.fulfill({ json: { code: 0, data: projection ? [projection] : [] } })
+    }
+    if (path === '/bases/1/versions/10/publish-check') {
+      return route.fulfill({ json: { code: 0, data: { versionId: 10, versionNo: 1,
+        searchableDocumentCount: 1, skippedDocumentCount: 0, ready: true } } })
+    }
+    if (path === '/bases/1/versions/10/publish' && req.method() === 'POST') {
+      projection = { id: 40, baseId: 1, versionId: 10, versionNo: 1, projectedDocumentCount: 1,
+        skippedDocumentCount: 0, projectedBy: 'admin', projectedAtMs: now, revision: 1 }
+      versions[0] = { ...versions[0], published: true }
+      return route.fulfill({ json: { code: 0, data: projection } })
+    }
+    if (path === '/bases/1/versions/10/documents') {
+      return route.fulfill({ json: { code: 0, data: { pageNum: 1, pageSize: 10, total: 1,
+        list: [versionDocument] } } })
+    }
+    if (path === '/bases/1/versions/10/documents/30/preview') {
+      return route.fulfill({ json: { code: 0, data: { ...versionDocument, versionId: 10, content: '签收后 7 天内可申请退货。',
+        truncated: false } } })
+    }
     if (path === '/bases/1/sources/2/runs') {
       return route.fulfill({ json: { code: 0, data: runs } })
     }
     return route.fulfill({ json: { code: 40400, message: '未登记接口', data: null } })
   })
   await page.goto('/aiconfig/managed-knowledge')
-  await expect(page.getByText('本地 PUSH 同步只保存不可变文档快照和版本记录', { exact: false })).toBeVisible()
+  await expect(page.getByText('发布后仅公开且未删除的文档会进入本地客服字面检索', { exact: false })).toBeVisible()
   await page.getByRole('button', { name: '新建知识库' }).click()
   const baseDialog = page.getByRole('dialog', { name: '新建知识库' })
   await baseDialog.getByLabel('知识库名称').fill('售后知识')
@@ -100,9 +125,27 @@ test('管理员可创建知识库、知识源并分批同步，失败重试沿�
   const runRow = page.locator('.el-table__body tr:visible').filter({ hasText: 'FULL' })
   await expect(runRow).toContainText('v1')
   await expect(runRow).toContainText('1.0000')
+  await page.getByRole('button', { name: '发布前检查' }).click()
+  const checkDialog = page.getByRole('dialog', { name: '发布前检查' })
+  await expect(checkDialog).toContainText('可进入客服检索 1 篇')
+  await checkDialog.getByRole('button', { name: '关闭', exact: true }).click()
+  await page.getByRole('button', { name: '文档', exact: true }).click()
+  const docsDialog = page.getByRole('dialog', { name: /版本文档/ })
+  await expect(docsDialog).toContainText('退货政策')
+  await docsDialog.getByRole('button', { name: '查看原文' }).click()
+  const previewDialog = page.getByRole('dialog', { name: '退货政策' })
+  await expect(previewDialog).toContainText('签收后 7 天内可申请退货。')
+  await previewDialog.getByRole('button', { name: '关闭', exact: true }).click()
+  await docsDialog.getByRole('button', { name: '关闭', exact: true }).click()
+  await page.getByRole('button', { name: '发布', exact: true }).click()
+  await expect(page.locator('.el-message-box')).toContainText('受限或已删除的文档不会进入检索')
+  await page.locator('.el-message-box').getByRole('button', { name: '确认发布' }).click()
+  await expect(page.getByText('发布完成：进入检索 1 篇，跳过 0 篇')).toBeVisible()
+  await expect(page.locator('.el-table__body tr:visible').filter({ hasText: 'hash-1' })).toContainText('已发布')
+  await expect(page.getByText('当前客服检索版本：版本 1，公开文档 1 篇', { exact: false })).toBeVisible()
 })
 
-test('只读账号没有新建和同步入口', async ({ page }) => {
+test('只读账号没有新建、同步和发布入口', async ({ page }) => {
   await page.route('**/api/auth/permissions', (route) => route.fulfill({ json: {
     code: 0, data: ['knowledge-base:view'],
   } }))
@@ -113,7 +156,9 @@ test('只读账号没有新建和同步入口', async ({ page }) => {
       defaultAcl: { mode: 'PUBLIC', allowedSubjectTypes: [], allowedSubjectIds: [], allowedChannels: [] },
       freshnessSlaMinutes: 1440, qualityThreshold: '0.8000', currentCheckpoint: null,
       lastSuccessfulSyncAtMs: null, revision: 1 }] } })
-    if (path.endsWith('/versions') || path.endsWith('/runs')) return route.fulfill({ json: { code: 0, data: [] } })
+    if (path.endsWith('/versions')) return route.fulfill({ json: { code: 0, data: [{ id: 10, versionNo: 1,
+      documentCount: 1, snapshotHash: 'hash-1', createdAtMs: 1, published: false }] } })
+    if (path.endsWith('/projections') || path.endsWith('/runs')) return route.fulfill({ json: { code: 0, data: [] } })
     return route.fulfill({ json: { code: 0, data: [{ id: 1, name: '只读知识库', status: 1, revision: 1,
       createdAtMs: 1, updatedAtMs: 1 }] } })
   })
@@ -122,5 +167,8 @@ test('只读账号没有新建和同步入口', async ({ page }) => {
   await expect(page.getByRole('button', { name: '新建知识库' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '新增知识源' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '同步', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '发布', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '同步记录' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '发布前检查' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '文档', exact: true })).toBeVisible()
 })

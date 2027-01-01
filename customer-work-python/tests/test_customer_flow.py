@@ -2741,6 +2741,97 @@ def test_managed_push_sync_creates_immutable_versions_and_enforces_quality(clien
         assert old_acl == acl
     assert json.loads(search_faq.invoke({'query': '私人订单政策'}))['hits'] == []
     assert len(client.get(f"{source_url}/{source['id']}/runs", headers=auth).json()['data']) == 2
+    restricted_version = versions[0]['id']
+    check = client.get(f'{root}/bases/{base_id}/versions/{restricted_version}/publish-check', headers=auth).json()['data']
+    assert check == {'versionId': restricted_version, 'versionNo': 2, 'searchableDocumentCount': 0,
+                     'skippedDocumentCount': 1, 'ready': False}
+    published = client.post(f'{root}/bases/{base_id}/versions/{restricted_version}/publish', headers=auth)
+    assert published.status_code == 200
+    assert published.json()['data']['projectedDocumentCount'] == 0
+    assert published.json()['data']['skippedDocumentCount'] == 1
+    assert json.loads(search_faq.invoke({'query': '私人订单政策'}))['hits'] == []
+    assert client.post(f'{root}/bases/{base_id}/versions/{restricted_version}/publish',
+                       headers=agent_auth).status_code == 403
+
+
+def test_managed_knowledge_publish_projects_public_documents_and_enforces_intersection(client):
+    import json
+    from app.faq_recall import search_faq
+    from app.models import ManagedKnowledgeProjection, ManagedKnowledgeProjectionDocument
+    with SessionLocal() as db:
+        account = AdminAccount(id='ADM-publish', username='publish-admin', password_hash='unused',
+                               nickname='管理员', role='ADMIN', enabled=True, session_epoch=0)
+        db.add(account)
+        db.commit()
+        auth = {'Authorization': admin_security.issue_admin_token(account)}
+    root = '/api/ops/managed-knowledge'
+    base_id = client.post(f'{root}/bases', json={'requestId': str(uuid4()), 'name': '发布知识库'},
+                          headers=auth).json()['data']['id']
+    public_source = client.post(f'{root}/bases/{base_id}/sources', json={
+        'requestId': str(uuid4()), 'sourceCode': 'public', 'sourceName': '公开知识源'}, headers=auth).json()['data']
+    private_acl = {'mode': 'RESTRICTED', 'allowedSubjectTypes': ['USER'], 'allowedSubjectIds': ['U-1'],
+                   'allowedChannels': []}
+    private_source = client.post(f'{root}/bases/{base_id}/sources', json={
+        'requestId': str(uuid4()), 'sourceCode': 'private', 'sourceName': '受限知识源',
+        'defaultAcl': private_acl}, headers=auth).json()['data']
+    public_sync = f"{root}/bases/{base_id}/sources/{public_source['id']}/sync"
+    first = {'requestId': 'pub-1', 'expectedCheckpoint': None, 'checkpoint': 'p1', 'fullSnapshot': True,
+             'expectedDocumentCount': 1, 'documents': [{'operation': 'UPSERT', 'externalId': 'A',
+                'title': '退货政策', 'content': '签收后七天内可以申请退货，请在订单页提交申请。'}]}
+    version_one = client.post(public_sync, json=first, headers=auth).json()['data']['knowledgeBaseVersionId']
+    assert json.loads(search_faq.invoke({'query': '签收后申请退货'}))['hits'] == []
+    check = client.get(f'{root}/bases/{base_id}/versions/{version_one}/publish-check', headers=auth).json()['data']
+    assert check['searchableDocumentCount'] == 1 and check['skippedDocumentCount'] == 0 and check['ready'] is True
+    documents = client.get(f'{root}/bases/{base_id}/versions/{version_one}/documents',
+                           headers=auth).json()['data']
+    assert documents['total'] == 1 and documents['list'][0]['projectable'] is True
+    assert documents['list'][0]['aclMode'] == 'PUBLIC'
+    revision_id = documents['list'][0]['revisionId']
+    preview = client.get(f'{root}/bases/{base_id}/versions/{version_one}/documents/{revision_id}/preview',
+                         headers=auth).json()['data']
+    assert preview['title'] == '退货政策' and preview['truncated'] is False
+    assert client.get(f'{root}/bases/{base_id}/versions/{version_one}/documents/999999/preview',
+                      headers=auth).status_code == 404
+    private_version = client.post(f"{root}/bases/{base_id}/sources/{private_source['id']}/sync", json={
+        'requestId': 'priv-1', 'checkpoint': 's1', 'fullSnapshot': True, 'documents': [
+            {'operation': 'UPSERT', 'externalId': 'P', 'title': '内部政策', 'content': '签收后内部处理流程'}]},
+        headers=auth).json()['data']['knowledgeBaseVersionId']
+    published = client.post(f'{root}/bases/{base_id}/versions/{private_version}/publish', headers=auth).json()['data']
+    assert published['versionId'] == private_version and published['versionNo'] == 2
+    assert published['projectedDocumentCount'] == 1 and published['skippedDocumentCount'] == 1
+    hits = json.loads(search_faq.invoke({'query': '签收后申请退货'}))['hits']
+    assert hits == [{'question': '退货政策', 'answer': '签收后七天内可以申请退货，请在订单页提交申请。',
+                     'source': '公开知识源'}]
+    assert json.loads(search_faq.invoke({'query': '签收内部处理流程'}))['hits'] == []
+    assert json.loads(search_faq.invoke({'query': '内部政策'}))['hits'] == []
+    versions = client.get(f'{root}/bases/{base_id}/versions', headers=auth).json()['data']
+    assert {item['versionNo']: item['published'] for item in versions} == {2: True, 1: False}
+    runs = client.get(f"{root}/bases/{base_id}/sources/{public_source['id']}/runs", headers=auth).json()['data']
+    assert runs[0]['published'] is False
+    projections = client.get(f'{root}/bases/{base_id}/projections', headers=auth).json()['data']
+    assert len(projections) == 1 and projections[0]['versionId'] == private_version
+    published_again = client.post(f'{root}/bases/{base_id}/versions/{private_version}/publish',
+                                  headers=auth).json()['data']
+    assert {key: value for key, value in published_again.items() if key not in ('projectedAtMs', 'revision')} == \
+        {key: value for key, value in published.items() if key not in ('projectedAtMs', 'revision')}
+    assert published_again['revision'] == 2
+    # 快照修订与当前修订都需公开：把当前修订改为受限后重新发布旧快照，公开文档不再进入检索副本。
+    client.post(public_sync, json={'requestId': 'pub-2', 'expectedCheckpoint': 'p1', 'checkpoint': 'p2',
+        'documents': [{'operation': 'UPSERT', 'externalId': 'A', 'title': '退货政策',
+                       'content': '签收后七天内可以申请退货，请在订单页提交申请。', 'acl': private_acl}]},
+        headers=auth)
+    withheld = client.post(f'{root}/bases/{base_id}/versions/{version_one}/publish', headers=auth).json()['data']
+    assert withheld['projectedDocumentCount'] == 0 and withheld['skippedDocumentCount'] == 1
+    assert json.loads(search_faq.invoke({'query': '签收后申请退货'}))['hits'] == []
+    check = client.get(f'{root}/bases/{base_id}/versions/{version_one}/publish-check', headers=auth).json()['data']
+    assert check['searchableDocumentCount'] == 0 and check['ready'] is False
+    with SessionLocal() as db:
+        projections_rows = db.query(ManagedKnowledgeProjection).filter_by(base_id=base_id).all()
+        assert len(projections_rows) == 1
+        assert db.query(ManagedKnowledgeProjectionDocument).filter_by(
+            projection_id=projections_rows[0].id).count() == 0
+    assert client.post(f'{root}/bases/{base_id}/versions/999999/publish', headers=auth).status_code == 404
+    assert client.get(f'{root}/bases/999999/projections', headers=auth).status_code == 404
 
 
 def test_admin_faq_write_rechecks_revoked_identity_and_role(client):

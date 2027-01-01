@@ -8,7 +8,7 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from .db import SessionLocal
-from .models import Knowledge
+from .models import Knowledge, ManagedKnowledgeProjectionDocument
 
 STOP = set('的了是在我你他她它们有和就不人都一上也很到说要去会着没看好自这那个吗呢吧啊把被给什么怎样还能可以过呀')
 SEPARATORS = re.compile(r'[,，、;；\s]+')
@@ -49,6 +49,19 @@ def key_terms(query: str) -> list[str]:
     return key or all_terms
 
 
+def published_knowledge_ranking(db, terms: list[str]) -> list[tuple]:
+    # 只查询已发布版本投影到本地客服检索副本的公开文档。
+    title = func.lower(ManagedKnowledgeProjectionDocument.title)
+    content = func.lower(ManagedKnowledgeProjectionDocument.content)
+    def present(column, term):
+        return func.instr(column, term) > 0
+    matched = sum((case((or_(present(title, term), present(content, term)), 1), else_=0) for term in terms))
+    rows = db.execute(select(ManagedKnowledgeProjectionDocument, matched.label('matched'))
+        .where(matched > 0)
+        .order_by(matched.desc(), ManagedKnowledgeProjectionDocument.id).limit(100)).all()
+    return [(item, count) for item, count in rows]
+
+
 @tool
 def search_faq(query: str) -> str:
     """按关键词查询本地演示 FAQ；仅返回相关条目和已记录来源，不推测缺失事实。"""
@@ -82,10 +95,16 @@ def search_faq(query: str) -> str:
                 keys = {key for key in SEPARATORS.split((item.keywords or '').lower()) if len(key) >= 2}
                 hits = sum(key in query.lower() for key in keys)
                 if hits or count * 2 >= len(terms):
-                    ranked.append((item, hits, count))
-            ranked.sort(key=lambda row: (-row[1], -row[2], row[0].id))
-            return json.dumps({'hits': [{'question': item.question, 'answer': item.answer, 'source': item.source}
-                                        for item, _, _ in ranked[:5]],
-                               'note': '仅为本地演示 FAQ 的字面匹配；未记录来源的条目来源未知。'}, ensure_ascii=False)
+                    ranked.append((hits, count, 0, item.id,
+                                   {'question': item.question, 'answer': item.answer, 'source': item.source}))
+            published = published_knowledge_ranking(db, terms)
+            for item, count in published:
+                if count * 2 >= len(terms):
+                    ranked.append((0, count, 1, item.id, {'question': item.title,
+                                                          'answer': item.content[:4000],
+                                                          'source': item.source_name}))
+            ranked.sort(key=lambda row: (-row[0], -row[1], row[2], row[3]))
+            return json.dumps({'hits': [hit for *_, hit in ranked[:5]],
+                               'note': '仅为本地演示 FAQ 与已发布知识库的字面匹配；未记录来源的条目来源未知。'}, ensure_ascii=False)
     except SQLAlchemyError:
         return json.dumps({'error': '知识库检索暂时不可用，请稍后重试'}, ensure_ascii=False)

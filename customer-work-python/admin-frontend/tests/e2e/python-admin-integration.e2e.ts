@@ -115,6 +115,19 @@ test('原运营后台与隔离 Python 后端完成登录、接单和回复', asy
     await expect(page.getByText('同步完成，已生成新的知识库版本快照（尚未发布到客服检索）')).toBeVisible()
     await expect(page.locator('.el-table__body tr:visible').filter({ hasText: 'FULL' })).toContainText('c1')
     await expect(page.locator('.el-table__body tr:visible').filter({ hasText: '1.0000' })).toContainText('1')
+    await page.getByRole('button', { name: '发布前检查' }).click()
+    const publishCheckDialog = page.getByRole('dialog', { name: '发布前检查' })
+    await expect(publishCheckDialog).toContainText('可进入客服检索 1 篇')
+    await publishCheckDialog.getByRole('button', { name: '关闭', exact: true }).click()
+    await page.getByRole('button', { name: '发布', exact: true }).click()
+    await page.locator('.el-message-box').getByRole('button', { name: '确认发布' }).click()
+    await expect(page.getByText('发布完成：进入检索 1 篇，跳过 0 篇')).toBeVisible()
+    await expect(page.locator('.el-table__body tr:visible').filter({ hasText: '已发布' })).toHaveCount(1)
+    const knowledgeRecalled = await (await fetch(
+      `${origin}/__test/faq-search?q=${encodeURIComponent('签收后申请退货')}`)).json()
+    expect(knowledgeRecalled.hits).toEqual(expect.arrayContaining([
+      expect.objectContaining({ question: '退货政策', source: '联调知识源' }),
+    ]))
     await page.goto('/ticket/user-order')
     await expect(page.getByRole('heading', { name: '订单记录' })).toBeVisible()
     await expect(page.getByText('当前为演示订单', { exact: false })).toBeVisible()

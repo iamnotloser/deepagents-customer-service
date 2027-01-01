@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { ElMessageBox } from 'element-plus'
 import { request } from '@/api/request'
 import { useAuthStore } from '@/store/auth'
 
@@ -17,6 +18,16 @@ interface SyncRun { id: number; sourceId: number; requestId: string; syncMode: s
   deletedCount: number; unchangedCount: number; activeDocumentCount: number; duplicateContentCount: number;
   qualityScore: string; knowledgeBaseVersionId: number; snapshotHash: string; published: boolean;
   createdAtMs: number }
+interface PublishCheck { versionId: number; versionNo: number; searchableDocumentCount: number;
+  skippedDocumentCount: number; ready: boolean }
+interface Projection { id: number; baseId: number; versionId: number; versionNo: number | null;
+  projectedDocumentCount: number; skippedDocumentCount: number; projectedBy: string; projectedAtMs: number;
+  revision: number }
+interface VersionDocument { documentId: number; sourceId: number; externalId: string; revisionId: number;
+  operation: string; title: string | null; contentHash: string | null; sourceUri: string | null;
+  sourceVersion: string | null; aclMode: string | null; projectable: boolean }
+interface DocumentPreview extends VersionDocument { versionId: number; title: string; content: string;
+  truncated: boolean }
 
 const root = '/ops/managed-knowledge'
 const auth = useAuthStore()
@@ -27,9 +38,24 @@ const bases = ref<KnowledgeBase[]>([])
 const selectedBaseId = ref<number | null>(null)
 const sources = ref<KnowledgeSource[]>([])
 const versions = ref<KnowledgeVersion[]>([])
+const projections = ref<Projection[]>([])
 const selectedSourceId = ref<number | null>(null)
 const runs = ref<SyncRun[]>([])
 const message = ref('')
+const publishCheckVisible = ref(false)
+const publishCheck = ref<PublishCheck | null>(null)
+const publishCheckLoading = ref(false)
+const publishCheckTarget = ref<KnowledgeVersion | null>(null)
+const publishingId = ref<number | null>(null)
+const docsDialogVisible = ref(false)
+const docsVersion = ref<KnowledgeVersion | null>(null)
+const docs = ref<VersionDocument[]>([])
+const docsTotal = ref(0)
+const docsPage = ref(1)
+const docsLoading = ref(false)
+const previewVisible = ref(false)
+const previewLoading = ref(false)
+const preview = ref<DocumentPreview | null>(null)
 
 const baseDialogVisible = ref(false)
 const baseForm = ref({ name: '', requestId: '' })
@@ -68,17 +94,20 @@ async function loadBases() {
 async function loadBaseDetail() {
   sources.value = []
   versions.value = []
+  projections.value = []
   selectedSourceId.value = null
   runs.value = []
   if (selectedBaseId.value === null) return
   const baseId = selectedBaseId.value
-  const [sourceList, versionList] = await Promise.all([
+  const [sourceList, versionList, projectionList] = await Promise.all([
     request<KnowledgeSource[]>({ url: `${root}/bases/${baseId}/sources`, method: 'get' }),
     request<KnowledgeVersion[]>({ url: `${root}/bases/${baseId}/versions`, method: 'get' }),
+    request<Projection[]>({ url: `${root}/bases/${baseId}/projections`, method: 'get' }),
   ])
   if (baseId !== selectedBaseId.value) return
   sources.value = sourceList
   versions.value = versionList
+  projections.value = projectionList
   selectedSourceId.value = sourceList[0]?.id ?? null
   await loadRuns()
 }
@@ -233,6 +262,88 @@ async function submitSync() {
   }
 }
 
+async function openPublishCheck(version: KnowledgeVersion) {
+  publishCheckTarget.value = version
+  publishCheck.value = null
+  publishCheckVisible.value = true
+  publishCheckLoading.value = true
+  try {
+    publishCheck.value = await request<PublishCheck>({
+      url: `${root}/bases/${selectedBaseId.value}/versions/${version.id}/publish-check`, method: 'get',
+    })
+  } catch {
+    publishCheckVisible.value = false
+    message.value = '加载发布前检查失败，请重试'
+  } finally {
+    publishCheckLoading.value = false
+  }
+}
+
+async function publishVersion(version: KnowledgeVersion) {
+  try {
+    await ElMessageBox.confirm(
+      `发布会用版本 ${version.versionNo} 的公开文档替换当前客服检索副本，受限或已删除的文档不会进入检索。确认发布？`,
+      '确认发布知识库版本', { type: 'warning', confirmButtonText: '确认发布', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  publishingId.value = version.id
+  try {
+    const result = await request<Projection>({
+      url: `${root}/bases/${selectedBaseId.value}/versions/${version.id}/publish`, method: 'post',
+    })
+    message.value = `发布完成：进入检索 ${result.projectedDocumentCount} 篇，跳过 ${result.skippedDocumentCount} 篇`
+    await loadBaseDetail()
+  } catch {
+    // 全局拦截器已提示
+  } finally {
+    publishingId.value = null
+  }
+}
+
+async function loadVersionDocuments() {
+  if (selectedBaseId.value === null || !docsVersion.value) return
+  docsLoading.value = true
+  try {
+    const result = await request<{ pageNum: number; pageSize: number; total: number; list: VersionDocument[] }>({
+      url: `${root}/bases/${selectedBaseId.value}/versions/${docsVersion.value.id}/documents`, method: 'get',
+      params: { pageNum: docsPage.value, pageSize: 10 },
+    })
+    docs.value = result.list
+    docsTotal.value = result.total
+  } catch {
+    message.value = '加载版本文档失败，请重试'
+  } finally {
+    docsLoading.value = false
+  }
+}
+
+async function openVersionDocuments(version: KnowledgeVersion) {
+  docsVersion.value = version
+  docsPage.value = 1
+  docsDialogVisible.value = true
+  await loadVersionDocuments()
+}
+
+async function openPreview(row: VersionDocument) {
+  if (!docsVersion.value) return
+  preview.value = null
+  previewVisible.value = true
+  previewLoading.value = true
+  try {
+    preview.value = await request<DocumentPreview>({
+      url: `${root}/bases/${selectedBaseId.value}/versions/${docsVersion.value.id}/documents/${row.revisionId}/preview`,
+      method: 'get',
+    })
+  } catch {
+    previewVisible.value = false
+    message.value = '加载文档原文失败，请重试'
+  } finally {
+    previewLoading.value = false
+  }
+}
+
 onMounted(loadBases)
 </script>
 
@@ -241,7 +352,7 @@ onMounted(loadBases)
     <el-card>
       <h1>知识库（本地同步）</h1>
       <el-alert type="warning" :closable="false" show-icon
-        title="本地 PUSH 同步只保存不可变文档快照和版本记录，尚未发布到客服检索，也不连接向量库、百炼或 Dify。" />
+        title="本地 PUSH 同步保存不可变文档快照和版本；发布后仅公开且未删除的文档会进入本地客服字面检索。不连接向量库、百炼或 Dify。" />
       <div class="toolbar">
         <el-select v-model="selectedBaseId" aria-label="选择知识库" placeholder="选择知识库" style="width: 240px"
           @change="changeBase">
@@ -288,16 +399,28 @@ onMounted(loadBases)
       </div>
 
       <h2>版本快照</h2>
+      <p v-if="projections.length" class="hint">
+        当前客服检索版本：版本 {{ projections[0].versionNo }}，公开文档 {{ projections[0].projectedDocumentCount }} 篇，
+        跳过 {{ projections[0].skippedDocumentCount }} 篇，发布于 {{ formatTime(projections[0].projectedAtMs) }}。
+      </p>
       <el-table :data="versions" empty-text="暂无版本快照">
-        <el-table-column prop="versionNo" label="版本号" width="100" />
-        <el-table-column prop="documentCount" label="文档数" width="100" />
-        <el-table-column prop="snapshotHash" label="快照摘要" min-width="240" show-overflow-tooltip />
+        <el-table-column prop="versionNo" label="版本号" width="90" />
+        <el-table-column prop="documentCount" label="文档数" width="90" />
+        <el-table-column prop="snapshotHash" label="快照摘要" min-width="220" show-overflow-tooltip />
         <el-table-column label="创建时间" min-width="170">
           <template #default="{ row }: { row: KnowledgeVersion }">{{ formatTime(row.createdAtMs) }}</template>
         </el-table-column>
-        <el-table-column label="发布状态" width="110">
+        <el-table-column label="发布状态" width="100">
           <template #default="{ row }: { row: KnowledgeVersion }">
             <el-tag :type="row.published ? 'success' : 'info'">{{ row.published ? '已发布' : '未发布' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="240" fixed="right">
+          <template #default="{ row }: { row: KnowledgeVersion }">
+            <el-button link type="primary" @click="openVersionDocuments(row)">文档</el-button>
+            <el-button link type="primary" @click="openPublishCheck(row)">发布前检查</el-button>
+            <el-button v-if="canEdit" link type="primary" :loading="publishingId === row.id"
+              @click="publishVersion(row)">发布</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -386,6 +509,57 @@ onMounted(loadBases)
         <el-button type="primary" :loading="submitting" @click="submitSync">开始同步</el-button>
       </template>
     </el-dialog>
+    <el-dialog v-model="publishCheckVisible" title="发布前检查" width="min(90vw, 520px)">
+      <p v-if="publishCheckLoading">正在核对版本文档...</p>
+      <template v-else-if="publishCheck">
+        <p>版本 {{ publishCheck.versionNo }}：可进入客服检索 {{ publishCheck.searchableDocumentCount }} 篇，
+          跳过 {{ publishCheck.skippedDocumentCount }} 篇（受限、已删除或当前修订不可用）。</p>
+        <el-alert v-if="publishCheck.ready" type="success" :closable="false"
+          title="存在可检索的公开文档，可以发布。" />
+        <el-alert v-else type="warning" :closable="false"
+          title="没有可进入客服检索的公开文档，发布后检索副本将为空。" />
+      </template>
+      <template #footer>
+        <el-button @click="publishCheckVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="docsDialogVisible"
+      :title="`版本文档${docsVersion ? `（版本 ${docsVersion.versionNo}）` : ''}`" width="min(94vw, 820px)">
+      <el-table v-loading="docsLoading" :data="docs" empty-text="该版本没有文档">
+        <el-table-column prop="externalId" label="外部编号" min-width="120" show-overflow-tooltip />
+        <el-table-column prop="title" label="标题" min-width="180" show-overflow-tooltip />
+        <el-table-column prop="aclMode" label="访问控制" width="100" />
+        <el-table-column label="可投影" width="90">
+          <template #default="{ row }: { row: VersionDocument }">
+            <el-tag :type="row.projectable ? 'success' : 'info'">{{ row.projectable ? '可检索' : '跳过' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="110">
+          <template #default="{ row }: { row: VersionDocument }">
+            <el-button link type="primary" @click="openPreview(row)">查看原文</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-pagination v-model:current-page="docsPage" :page-size="10" :total="docsTotal"
+        layout="total, prev, pager, next" @current-change="loadVersionDocuments" />
+      <template #footer>
+        <el-button @click="docsDialogVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="previewVisible" :title="preview?.title || '文档原文'" width="min(92vw, 720px)">
+      <p v-if="previewLoading">正在加载原文...</p>
+      <template v-else-if="preview">
+        <p class="hint">外部编号：{{ preview.externalId }}；访问控制：{{ preview.aclMode }}；
+          来源版本：{{ preview.sourceVersion ?? '-' }}</p>
+        <pre class="preview-content">{{ preview.content }}</pre>
+        <p v-if="preview.truncated" class="hint">内容超过预览上限，仅展示前 4000 个字符。</p>
+      </template>
+      <template #footer>
+        <el-button @click="previewVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -396,4 +570,6 @@ onMounted(loadBases)
 .notice { color: #1f6f43; margin: 8px 0; }
 .error { color: #b42318; margin: 8px 0; }
 .hint { line-height: 1.5; color: #596577; }
+.preview-content { white-space: pre-wrap; word-break: break-word; max-height: 50vh; overflow: auto;
+  background: #f6f8fa; padding: 12px; border-radius: 6px; }
 </style>
