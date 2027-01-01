@@ -4816,3 +4816,83 @@ def test_skill_management_versions_upload_and_export(client):
     assert not (TEST_SKILL_STORAGE_DIR / 'new-code').exists()
     assert client.get(f"/api/aiconfig/skill/{first['id']}", headers=auth).status_code == 404
     assert client.delete(f"/api/aiconfig/skill/{first['id']}", headers=auth).status_code == 404
+
+
+def test_site_messages_and_single_tenant_view(client):
+    from app.models import AdminAccount, SiteMessage
+
+    with SessionLocal() as db:
+        admin_account = AdminAccount(id='ADM-msg', username='msg-admin', password_hash='unused',
+                                     nickname='消息管理员', role='ADMIN', enabled=True, session_epoch=0)
+        other_account = AdminAccount(id='ADM-msg2', username='msg-other', password_hash='unused',
+                                     nickname='其他管理员', role='ADMIN', enabled=True, session_epoch=0)
+        agent_account = AdminAccount(id='AGT-msg', username='msg-agent', password_hash='unused',
+                                     nickname='消息坐席', role='AGENT', enabled=True, session_epoch=0)
+        db.add_all([admin_account, other_account, agent_account])
+        db.add_all([
+            SiteMessage(id=1, user_id='ADM-msg', title='未读一', content='正文一', biz_type='TASK',
+                        biz_id='11', link='/tasks/11', read_flag=False, created_at_ms=300_000,
+                        updated_at_ms=300_000),
+            SiteMessage(id=2, user_id='ADM-msg', title='已读二', content='', biz_type='TASK',
+                        biz_id=None, link=None, read_flag=True, read_time_ms=450_000,
+                        created_at_ms=400_000, updated_at_ms=450_000),
+            SiteMessage(id=3, user_id='ADM-msg', title='未读三', content=None, biz_type='ALERT',
+                        biz_id='33', link=None, read_flag=False, created_at_ms=200_000,
+                        updated_at_ms=200_000),
+            SiteMessage(id=4, user_id='ADM-msg2', title='他人未读', content='别人的', biz_type='ALERT',
+                        biz_id=None, link=None, read_flag=False, created_at_ms=500_000,
+                        updated_at_ms=500_000),
+        ])
+        db.commit()
+        auth = {'Authorization': 'Bearer ' + admin_security.issue_admin_token(admin_account)}
+        other_auth = {'Authorization': 'Bearer ' + admin_security.issue_admin_token(other_account)}
+        agent_auth = {'Authorization': 'Bearer ' + admin_security.issue_admin_token(agent_account)}
+
+    assert client.get('/api/message/unread-count').status_code == 401
+    assert client.get('/api/message/page').status_code == 401
+    assert client.post('/api/message/1/read').status_code == 401
+    assert client.get('/api/tenant/current-view').status_code == 401
+
+    view = client.get('/api/tenant/current-view', headers=auth).json()['data']
+    assert view == {'userTenantId': 'default', 'effectiveTenantId': 'default',
+                    'crossTenantAuthority': False}
+    assert client.get('/api/tenant/current-view', headers=agent_auth).json()['data'] == view
+
+    count = client.get('/api/message/unread-count', headers=auth)
+    assert count.status_code == 200 and count.json()['data'] == 2
+    assert client.get('/api/message/unread-count', headers=other_auth).json()['data'] == 1
+
+    page = client.get('/api/message/page', headers=auth).json()['data']
+    assert page['pageNum'] == 1 and page['pageSize'] == 10 and page['total'] == 3
+    assert [item['id'] for item in page['list']] == [1, 3, 2]
+    first = page['list'][0]
+    assert first == {'id': 1, 'title': '未读一', 'content': '正文一', 'bizType': 'TASK',
+                     'bizId': '11', 'link': '/tasks/11', 'readFlag': 0, 'createTime': first['createTime']}
+    assert len(first['createTime']) == 19
+    assert page['list'][1]['content'] == '' and page['list'][2]['readFlag'] == 1
+    unread_page = client.get('/api/message/page', params={'readFlag': 0}, headers=auth).json()['data']
+    assert unread_page['total'] == 2 and [item['id'] for item in unread_page['list']] == [1, 3]
+    read_page = client.get('/api/message/page', params={'readFlag': 1}, headers=auth).json()['data']
+    assert read_page['total'] == 1 and read_page['list'][0]['id'] == 2
+    second_page = client.get('/api/message/page', params={'page': 2, 'size': 1}, headers=auth).json()['data']
+    assert second_page['total'] == 3 and [item['id'] for item in second_page['list']] == [3]
+    assert client.get('/api/message/page', params={'page': 1, 'size': 101}, headers=auth).status_code == 422
+
+    forbidden = client.post('/api/message/4/read', headers=auth)
+    assert forbidden.status_code == 403 and forbidden.json()['message'] == '无权操作他人消息'
+    missing = client.post('/api/message/999/read', headers=auth)
+    assert missing.status_code == 404 and missing.json()['message'] == '消息不存在: 999'
+    assert client.post('/api/message/1/read', headers=auth).status_code == 200
+    assert client.get('/api/message/unread-count', headers=auth).json()['data'] == 1
+    assert client.post('/api/message/1/read', headers=auth).status_code == 200
+    assert client.get('/api/message/unread-count', headers=auth).json()['data'] == 1
+    with SessionLocal() as db:
+        marked = db.get(SiteMessage, 1)
+        assert marked.read_flag is True and marked.read_time_ms is not None
+
+    assert client.post('/api/message/read-all', headers=auth).status_code == 200
+    assert client.get('/api/message/unread-count', headers=auth).json()['data'] == 0
+    assert client.get('/api/message/unread-count', headers=other_auth).json()['data'] == 1
+    remaining = client.get('/api/message/page', params={'readFlag': 0}, headers=auth).json()['data']
+    assert remaining['total'] == 0
+    assert client.post('/api/message/read-all', headers=agent_auth).status_code == 200

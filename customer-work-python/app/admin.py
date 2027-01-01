@@ -98,6 +98,13 @@ def login(data: LoginInput, request: Request, db: Session = Depends(get_db)):
                    'forceChangePassword': False, 'approvalStatus': 'APPROVED', 'approvalRemark': None})
 
 
+@router.get('/tenant/current-view')
+def current_tenant_view(_account: AdminAccount = Depends(current_admin)):
+    # 本地单租户部署：固定归属并生效于默认租户，不具备跨租户切换能力。
+    return result({'userTenantId': 'default', 'effectiveTenantId': 'default',
+                   'crossTenantAuthority': False})
+
+
 @router.post('/auth/logout')
 def logout(account: AdminAccount = Depends(current_admin), db: Session = Depends(get_db)):
     account.session_epoch += 1

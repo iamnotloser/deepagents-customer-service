@@ -495,6 +495,22 @@ class SubjectQuotaHit(Base):
     created_at_ms: Mapped[int] = mapped_column(BigInteger, index=True)
 
 
+class SiteMessage(Base):
+    """后台站内消息：一条消息一个接收人，供顶栏铃铛查询未读数与标记已读。"""
+    __tablename__ = 'site_messages'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(String(64), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    content: Mapped[str | None] = mapped_column(Text, nullable=True)
+    biz_type: Mapped[str] = mapped_column(String(64), default='')
+    biz_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    link: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    read_flag: Mapped[bool] = mapped_column(Boolean, default=False)
+    read_time_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+    updated_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
 class Skill(Base):
     """Skill 配置：SKILL.md 正文与附属文件，变更时生成不可变版本。"""
     __tablename__ = 'skills'
