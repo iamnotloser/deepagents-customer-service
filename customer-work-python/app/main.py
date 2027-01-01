@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pathlib import Path
 from sqlalchemy import text
 
-from . import admin, admin_after_sales, admin_ai_audit, admin_business_outcome, admin_call_stats, admin_csat, admin_faq, admin_logs, admin_orders, admin_semantic_cache, admin_tickets, avatars, complaints, customer, customer_after_sales, member, socket, support
+from . import admin, admin_after_sales, admin_ai_audit, admin_business_outcome, admin_call_stats, admin_csat, admin_faq, admin_logs, admin_orders, admin_semantic_cache, admin_tickets, avatars, complaints, customer, customer_after_sales, managed_knowledge, member, socket, support
 from .config import settings
 from .db import engine
 
@@ -44,6 +44,7 @@ app.include_router(admin.router)
 app.include_router(admin_tickets.router)
 app.include_router(admin_after_sales.router)
 app.include_router(admin_faq.router)
+app.include_router(managed_knowledge.router)
 app.include_router(admin_orders.router)
 app.include_router(admin_csat.router)
 app.include_router(admin_call_stats.router)

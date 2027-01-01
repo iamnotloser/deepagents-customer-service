@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from sqlalchemy import BigInteger, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.dialects.mysql import LONGTEXT
 
 from .db import Base
 
@@ -172,6 +173,107 @@ class FaqChangeEvent(Base):
     actor_id: Mapped[str] = mapped_column(String(40))
     action: Mapped[str] = mapped_column(String(20))
     revision: Mapped[int] = mapped_column(Integer)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class ManagedKnowledgeBase(Base):
+    __tablename__ = 'managed_knowledge_bases'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(128))
+    status: Mapped[int] = mapped_column(Integer, default=1)
+    creation_key: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    creation_hash: Mapped[str] = mapped_column(String(64))
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+    updated_at_ms: Mapped[int] = mapped_column(BigInteger)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class ManagedKnowledgeSource(Base):
+    __tablename__ = 'managed_knowledge_sources'
+    __table_args__ = (UniqueConstraint('base_id', 'code', name='uq_knowledge_source_code'),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    base_id: Mapped[int] = mapped_column(ForeignKey('managed_knowledge_bases.id'), index=True)
+    code: Mapped[str] = mapped_column(String(128))
+    name: Mapped[str] = mapped_column(String(128))
+    status: Mapped[int] = mapped_column(Integer, default=1)
+    creation_key: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    creation_hash: Mapped[str] = mapped_column(String(64))
+    acl_json: Mapped[str] = mapped_column(Text)
+    freshness_sla_minutes: Mapped[int] = mapped_column(Integer, default=1440)
+    quality_threshold: Mapped[Decimal] = mapped_column(Numeric(5, 4), default=Decimal('0.8'))
+    checkpoint: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    last_success_at_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+    updated_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class ManagedKnowledgeDocument(Base):
+    __tablename__ = 'managed_knowledge_documents'
+    __table_args__ = (UniqueConstraint('source_id', 'external_key', name='uq_knowledge_document_external'),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey('managed_knowledge_sources.id'), index=True)
+    external_id: Mapped[str] = mapped_column(String(512))
+    external_key: Mapped[str] = mapped_column(String(64))
+    current_revision_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    deleted: Mapped[bool] = mapped_column(default=False)
+
+
+class ManagedKnowledgeRevision(Base):
+    __tablename__ = 'managed_knowledge_revisions'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey('managed_knowledge_documents.id'), index=True)
+    parent_revision_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    operation: Mapped[str] = mapped_column(String(10))
+    title: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    content: Mapped[str | None] = mapped_column(Text().with_variant(LONGTEXT(), 'mysql'), nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    source_uri: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    source_version: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    source_updated_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    acl_json: Mapped[str] = mapped_column(Text)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class ManagedKnowledgeVersion(Base):
+    __tablename__ = 'managed_knowledge_versions'
+    __table_args__ = (UniqueConstraint('base_id', 'version_no', name='uq_knowledge_base_version'),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    base_id: Mapped[int] = mapped_column(ForeignKey('managed_knowledge_bases.id'), index=True)
+    version_no: Mapped[int] = mapped_column(Integer)
+    snapshot_hash: Mapped[str] = mapped_column(String(64))
+    document_count: Mapped[int] = mapped_column(Integer)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class ManagedKnowledgeVersionDocument(Base):
+    __tablename__ = 'managed_knowledge_version_documents'
+    __table_args__ = (UniqueConstraint('version_id', 'document_id', name='uq_knowledge_version_document'),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    version_id: Mapped[int] = mapped_column(ForeignKey('managed_knowledge_versions.id'), index=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey('managed_knowledge_documents.id'))
+    revision_id: Mapped[int] = mapped_column(ForeignKey('managed_knowledge_revisions.id'))
+
+
+class ManagedKnowledgeSyncRun(Base):
+    __tablename__ = 'managed_knowledge_sync_runs'
+    __table_args__ = (UniqueConstraint('source_id', 'request_key', name='uq_knowledge_sync_request'),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey('managed_knowledge_sources.id'), index=True)
+    request_id: Mapped[str] = mapped_column(String(128))
+    request_key: Mapped[str] = mapped_column(String(64))
+    payload_hash: Mapped[str] = mapped_column(String(64))
+    checkpoint_before: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    checkpoint_after: Mapped[str] = mapped_column(String(512))
+    full_snapshot: Mapped[bool] = mapped_column(default=False)
+    received_count: Mapped[int] = mapped_column(Integer)
+    upserted_count: Mapped[int] = mapped_column(Integer)
+    deleted_count: Mapped[int] = mapped_column(Integer)
+    unchanged_count: Mapped[int] = mapped_column(Integer)
+    active_document_count: Mapped[int] = mapped_column(Integer)
+    duplicate_content_count: Mapped[int] = mapped_column(Integer)
+    quality_score: Mapped[Decimal] = mapped_column(Numeric(5, 4))
+    version_id: Mapped[int] = mapped_column(ForeignKey('managed_knowledge_versions.id'))
     created_at_ms: Mapped[int] = mapped_column(BigInteger)
 
 

@@ -36,6 +36,8 @@ def test_admin_migration_upgrade_and_downgrade(tmp_path):
         faq_indexes = {row[1]: row[2] for row in connection.execute('PRAGMA index_list(knowledge_faq)')}
         assert faq_indexes['ix_knowledge_faq_creation_key'] == 1
         assert connection.execute("SELECT name FROM sqlite_master WHERE name='faq_change_events'").fetchone()
+        assert connection.execute("SELECT name FROM sqlite_master WHERE name='managed_knowledge_versions'").fetchone()
+        assert connection.execute("SELECT name FROM sqlite_master WHERE name='managed_knowledge_version_documents'").fetchone()
         assert 'customer_request_key' in {row[1] for row in connection.execute('PRAGMA table_info(invoice_requests)')}
         invoice_indexes = {row[1]: row[2] for row in connection.execute('PRAGMA index_list(invoice_requests)')}
         assert invoice_indexes['ix_invoice_requests_customer_request_key'] == 1

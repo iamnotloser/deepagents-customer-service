@@ -2662,6 +2662,87 @@ def test_chat_agent_can_recall_faq_with_source(client, monkeypatch):
     assert bot_id and captured['result']['hits'][0]['source'] == '演示物流政策'
 
 
+def test_managed_push_sync_creates_immutable_versions_and_enforces_quality(client):
+    import json
+    from app.faq_recall import search_faq
+    from app.models import (ManagedKnowledgeDocument, ManagedKnowledgeRevision, ManagedKnowledgeSource,
+                            ManagedKnowledgeVersionDocument)
+    with SessionLocal() as db:
+        admin_account = AdminAccount(id='ADM-kb', username='kb-admin', password_hash='unused',
+                                     nickname='管理员', role='ADMIN', enabled=True, session_epoch=0)
+        agent_account = AdminAccount(id='AGT-kb', username='kb-agent', password_hash='unused',
+                                     nickname='坐席', role='AGENT', enabled=True, session_epoch=0)
+        db.add_all([admin_account, agent_account])
+        db.commit()
+        auth = {'Authorization': admin_security.issue_admin_token(admin_account)}
+        agent_auth = {'Authorization': admin_security.issue_admin_token(agent_account)}
+    root = '/api/ops/managed-knowledge'
+    create = {'requestId': str(uuid4()), 'name': '售后知识'}
+    assert client.get(root + '/bases').status_code == 401
+    assert client.post(root + '/bases', json=create, headers=agent_auth).status_code == 403
+    admin_menu = client.get('/api/menu/routes', headers=auth).json()['data']
+    assert any(child['path'] == '/aiconfig/managed-knowledge' for group in admin_menu for child in group['children'])
+    agent_menu = client.get('/api/menu/routes', headers=agent_auth).json()['data']
+    assert all(child['path'] != '/aiconfig/managed-knowledge' for group in agent_menu for child in group['children'])
+    created = client.post(root + '/bases', json=create, headers=auth).json()['data']
+    assert client.post(root + '/bases', json=create, headers=auth).json()['data'] == created
+    assert client.post(root + '/bases', json={**create, 'name': '其他'}, headers=auth).status_code == 409
+    base_id = created['id']
+    acl = {'mode': 'RESTRICTED', 'allowedSubjectTypes': ['USER'], 'allowedSubjectIds': ['U-private'],
+           'allowedChannels': ['app']}
+    source_data = {'requestId': str(uuid4()), 'sourceCode': 'orders', 'sourceName': '订单知识',
+                   'qualityThreshold': '0.8', 'defaultAcl': acl}
+    source_url = f'{root}/bases/{base_id}/sources'
+    source = client.post(source_url, json=source_data, headers=auth).json()['data']
+    assert source['defaultAcl'] == acl and source['currentCheckpoint'] is None
+    assert client.post(source_url, json=source_data, headers=auth).json()['data'] == source
+    assert client.post(source_url, json={**source_data, 'requestId': str(uuid4())}, headers=auth).status_code == 409
+    bad_acl = {'mode': 'RESTRICTED', 'allowedSubjectTypes': [], 'allowedSubjectIds': [], 'allowedChannels': []}
+    assert client.post(source_url, json={**source_data, 'requestId': str(uuid4()), 'sourceCode': 'bad',
+                                        'defaultAcl': bad_acl}, headers=auth).status_code == 400
+    sync_url = f"{source_url}/{source['id']}/sync"
+    first = {'requestId': 'run-1', 'expectedCheckpoint': None, 'checkpoint': 'v1', 'fullSnapshot': True,
+             'expectedDocumentCount': 2, 'documents': [
+                 {'operation': 'UPSERT', 'externalId': 'A', 'title': '私人订单政策', 'content': '私有知识一'},
+                 {'operation': 'UPSERT', 'externalId': 'a', 'title': '另一个政策', 'content': '私有知识二'},
+             ]}
+    response = client.post(sync_url, json=first, headers=auth)
+    assert response.status_code == 200
+    run = response.json()['data']
+    assert run['published'] is False and run['upsertedCount'] == 2 and run['qualityScore'] == '1.0000'
+    assert client.post(sync_url, json=first, headers=auth).json()['data'] == run
+    assert client.post(sync_url, json={**first, 'checkpoint': 'different'}, headers=auth).status_code == 409
+    assert client.post(sync_url, json={**first, 'requestId': 'stale', 'checkpoint': 'v2'}, headers=auth).status_code == 409
+    duplicate = {**first, 'requestId': 'duplicate', 'expectedCheckpoint': 'v1', 'checkpoint': 'v2',
+                 'documents': [first['documents'][0], first['documents'][0]]}
+    assert client.post(sync_url, json=duplicate, headers=auth).status_code == 400
+    quality_failure = {**first, 'requestId': 'bad-quality', 'expectedCheckpoint': 'v1', 'checkpoint': 'v2',
+                       'documents': [first['documents'][0]]}
+    assert client.post(sync_url, json=quality_failure, headers=auth).status_code == 400
+    assert client.get(source_url, headers=auth).json()['data'][0]['currentCheckpoint'] == 'v1'
+    with SessionLocal() as db:
+        assert db.query(ManagedKnowledgeDocument).count() == 2
+        assert db.query(ManagedKnowledgeRevision).count() == 2
+    second = {'requestId': 'run-2', 'expectedCheckpoint': 'v1', 'checkpoint': 'v2', 'fullSnapshot': False,
+              'expectedDocumentCount': 1, 'documents': [
+                  {'operation': 'UPSERT', 'externalId': 'A', 'title': '私人订单政策', 'content': '更新后的私有知识'},
+                  {'operation': 'DELETE', 'externalId': 'a'},
+              ]}
+    result = client.post(sync_url, json=second, headers=auth)
+    assert result.status_code == 200 and result.json()['data']['deletedCount'] == 1
+    versions = client.get(f'{root}/bases/{base_id}/versions', headers=auth).json()['data']
+    assert [item['versionNo'] for item in versions] == [2, 1]
+    assert [item['documentCount'] for item in versions] == [1, 2]
+    with SessionLocal() as db:
+        first_links = db.query(ManagedKnowledgeVersionDocument).filter_by(version_id=versions[1]['id']).all()
+        old_contents = {db.get(ManagedKnowledgeRevision, link.revision_id).content for link in first_links}
+        assert old_contents == {'私有知识一', '私有知识二'}
+        old_acl = json.loads(db.get(ManagedKnowledgeRevision, first_links[0].revision_id).acl_json)
+        assert old_acl == acl
+    assert json.loads(search_faq.invoke({'query': '私人订单政策'}))['hits'] == []
+    assert len(client.get(f"{source_url}/{source['id']}/runs", headers=auth).json()['data']) == 2
+
+
 def test_admin_faq_write_rechecks_revoked_identity_and_role(client):
     from app import admin_faq
     from app.models import Knowledge

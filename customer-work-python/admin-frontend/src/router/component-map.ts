@@ -28,6 +28,7 @@ export const staticRouteComponents: Record<string, () => Promise<Component>> = {
   '/aiconfig/system-tool': () => import('@/views/aiconfig/SystemToolManage.vue'),
   '/aiconfig/knowledge-base': () => import('@/views/aiconfig/KnowledgeBaseManage.vue'),
   '/aiconfig/local-faq': () => import('@/views/aiconfig/LocalFaqManage.vue'),
+  '/aiconfig/managed-knowledge': () => import('@/views/aiconfig/ManagedKnowledgeManage.vue'),
   '/aiconfig/scheduled-task': () => import('@/views/aiconfig/ScheduledTaskManage.vue'),
   '/aiconfig/agent-task': () => import('@/views/aiconfig/AgentTaskManage.vue'),
   // B6 运营闭环：评测 → badcase 回流 → 补知识/补用例 → 再评测，外加四个观测看板

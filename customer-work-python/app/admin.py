@@ -187,13 +187,19 @@ def menu_routes(account: AdminAccount = Depends(current_admin)):
         groups.append({'id': 140, 'name': '系统', 'path': None, 'icon': 'Setting',
                        'iconType': 'library', 'permCode': 'system', 'sort': 2, 'agentCode': None,
                        'capabilities': None, 'dynamic': False, 'children': children})
-    if 'local-faq:view' in permissions:
+    if 'local-faq:view' in permissions or 'knowledge-base:view' in permissions:
+        children = []
+        if 'local-faq:view' in permissions:
+            children.append({'id': 151, 'name': '本地 FAQ', 'path': '/aiconfig/local-faq', 'icon': 'Document',
+                             'iconType': 'library', 'permCode': 'local-faq', 'sort': 1, 'agentCode': None,
+                             'capabilities': None, 'dynamic': False, 'children': []})
+        if 'knowledge-base:view' in permissions:
+            children.append({'id': 152, 'name': '知识库（本地同步）', 'path': '/aiconfig/managed-knowledge',
+                             'icon': 'Collection', 'iconType': 'library', 'permCode': 'knowledge-base', 'sort': 2,
+                             'agentCode': None, 'capabilities': None, 'dynamic': False, 'children': []})
         groups.append({'id': 150, 'name': '知识管理', 'path': None, 'icon': 'Collection',
                        'iconType': 'library', 'permCode': 'local-faq', 'sort': 3, 'agentCode': None,
-                       'capabilities': None, 'dynamic': False, 'children': [
-                           {'id': 151, 'name': '本地 FAQ', 'path': '/aiconfig/local-faq', 'icon': 'Document',
-                            'iconType': 'library', 'permCode': 'local-faq', 'sort': 1, 'agentCode': None,
-                            'capabilities': None, 'dynamic': False, 'children': []}]})
+                       'capabilities': None, 'dynamic': False, 'children': children})
     return result(groups)
 
 
