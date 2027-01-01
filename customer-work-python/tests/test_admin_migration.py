@@ -40,6 +40,7 @@ def test_admin_migration_upgrade_and_downgrade(tmp_path):
         assert connection.execute("SELECT name FROM sqlite_master WHERE name='managed_knowledge_version_documents'").fetchone()
         assert connection.execute("SELECT name FROM sqlite_master WHERE name='managed_knowledge_projections'").fetchone()
         assert connection.execute("SELECT name FROM sqlite_master WHERE name='managed_knowledge_projection_documents'").fetchone()
+        assert connection.execute("SELECT name FROM sqlite_master WHERE name='prompt_version_records'").fetchone()
         assert 'customer_request_key' in {row[1] for row in connection.execute('PRAGMA table_info(invoice_requests)')}
         invoice_indexes = {row[1]: row[2] for row in connection.execute('PRAGMA index_list(invoice_requests)')}
         assert invoice_indexes['ix_invoice_requests_customer_request_key'] == 1

@@ -303,6 +303,15 @@ class ManagedKnowledgeProjectionDocument(Base):
     source_name: Mapped[str] = mapped_column(String(128))
 
 
+class PromptVersionRecord(Base):
+    __tablename__ = 'prompt_version_records'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    fingerprint: Mapped[str] = mapped_column(String(16), unique=True, index=True)
+    content: Mapped[str] = mapped_column(Text().with_variant(LONGTEXT(), 'mysql'))
+    length: Mapped[int] = mapped_column(Integer)
+    captured_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
 class MemoryConsent(Base):
     __tablename__ = 'memory_consent'
     user_id: Mapped[str] = mapped_column(ForeignKey('users.id'), primary_key=True)

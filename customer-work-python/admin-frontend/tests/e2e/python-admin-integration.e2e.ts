@@ -128,6 +128,18 @@ test('原运营后台与隔离 Python 后端完成登录、接单和回复', asy
     expect(knowledgeRecalled.hits).toEqual(expect.arrayContaining([
       expect.objectContaining({ question: '退货政策', source: '联调知识源' }),
     ]))
+    await page.goto('/ops/prompt-version')
+    await expect(page.getByText('运行时提示词证据', { exact: true })).toBeVisible()
+    await expect(page.locator('.prompt-version-board')).toContainText('你是中文客服助手')
+    await expect(page.locator('.summary-row .stat').filter({ hasText: '运行时版本' })).toContainText('2')
+    const promptRows = page.locator('.el-table__body tr:visible')
+    await expect(promptRows.first()).toContainText('你是中文客服助手')
+    await promptRows.nth(0).locator('.el-checkbox').click()
+    await promptRows.nth(1).locator('.el-checkbox').click()
+    await page.getByRole('button', { name: '对比选中两版' }).click()
+    await expect(page.locator('.el-drawer')).toContainText('旧版')
+    await expect(page.locator('.el-drawer')).toContainText('你是旧版中文客服助手。')
+    await page.locator('.el-drawer__close-btn').click()
     await page.goto('/ticket/user-order')
     await expect(page.getByRole('heading', { name: '订单记录' })).toBeVisible()
     await expect(page.getByText('当前为演示订单', { exact: false })).toBeVisible()

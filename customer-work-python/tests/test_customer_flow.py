@@ -2069,6 +2069,54 @@ def test_deep_agent_registers_authenticated_progress_tool(client, monkeypatch):
     assert '订单、商品和知识库均为演示数据' in captured['system_prompt']
     assert 'file_complaint' not in [item.name for item in captured['tools']]
     assert captured['history'][0]['content'] == '进度如何'
+    from app.models import PromptVersionRecord
+    from app.prompt_versions import fingerprint
+    with SessionLocal() as db:
+        records = db.query(PromptVersionRecord).all()
+    assert len(records) == 1
+    assert records[0].fingerprint == fingerprint(agent.SYSTEM_PROMPT)
+    assert records[0].content == captured['system_prompt'] == agent.SYSTEM_PROMPT
+
+
+def test_prompt_version_runtime_registry_and_admin_api(client):
+    from app import prompt_versions
+    from app.models import PromptVersionRecord
+    with SessionLocal() as db:
+        admin_account = AdminAccount(id='ADM-prompt', username='prompt-admin', password_hash='unused',
+                                     nickname='管理员', role='ADMIN', enabled=True, session_epoch=0)
+        agent_account = AdminAccount(id='AGT-prompt', username='prompt-agent', password_hash='unused',
+                                     nickname='坐席', role='AGENT', enabled=True, session_epoch=0)
+        db.add_all([admin_account, agent_account])
+        db.commit()
+        auth = {'Authorization': admin_security.issue_admin_token(admin_account)}
+        agent_auth = {'Authorization': admin_security.issue_admin_token(agent_account)}
+    path = '/api/ops/prompt-version'
+    assert client.get(f'{path}/list').status_code == 401
+    assert client.get(f'{path}/list', headers=agent_auth).status_code == 403
+    assert client.get(f'{path}/list', headers=auth).json()['data'] == []
+    prompt_versions.record_prompt_version('旧提示词内容')
+    prompt_versions.record_prompt_version('旧提示词内容')
+    prompt_versions.record_prompt_version(agent.SYSTEM_PROMPT)
+    listed = client.get(f'{path}/list', headers=auth).json()['data']
+    assert len(listed) == 2
+    assert listed[0]['fingerprint'] == prompt_versions.fingerprint(agent.SYSTEM_PROMPT)
+    assert listed[0]['content'] == agent.SYSTEM_PROMPT and listed[0]['length'] == len(agent.SYSTEM_PROMPT)
+    old = listed[1]
+    assert old['fingerprint'] == prompt_versions.fingerprint('旧提示词内容')
+    assert old['length'] == len('旧提示词内容') and old['capturedAtMs'] > 0
+    single = client.get(f"{path}/{old['fingerprint']}", headers=auth).json()['data']
+    assert single == old
+    assert client.post(f'{path}/list', headers=auth).status_code == 405
+    assert client.get(f'{path}/0000000000000000', headers=auth).status_code == 404
+    assert client.get(f'{path}/not-a-fingerprint', headers=auth).status_code == 404
+    assert client.get(f'{path}/list', params={'limit': 1}, headers=auth).json()['data'] == [listed[0]]
+    assert client.get(f'{path}/list', params={'limit': 0}, headers=auth).status_code == 422
+    menu = client.get('/api/menu/routes', headers=auth).json()['data']
+    assert any(child['path'] == '/ops/prompt-version' for group in menu for child in group['children'])
+    menu = client.get('/api/menu/routes', headers=agent_auth).json()['data']
+    assert all(child['path'] != '/ops/prompt-version' for group in menu for child in group['children'])
+    with SessionLocal() as db:
+        assert db.query(PromptVersionRecord).count() == 2
 
 
 def test_admin_order_directory_read_only_filters_and_permissions(client):

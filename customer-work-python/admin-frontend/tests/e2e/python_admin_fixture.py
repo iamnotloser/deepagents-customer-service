@@ -17,7 +17,9 @@ from app import admin_captcha
 from app.db import Base, SessionLocal, engine
 from app.main import app
 from app.faq_recall import search_faq
-from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, Complaint, CsatSurvey, InvoiceRequest, Message, ModelCallObservation, Order, SemanticCacheEntry, Ticket, User
+from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, Complaint, CsatSurvey, InvoiceRequest, Message, ModelCallObservation, Order, PromptVersionRecord, SemanticCacheEntry, Ticket, User
+from app.agent import SYSTEM_PROMPT
+from app.prompt_versions import fingerprint
 from app.security import passwords
 
 # The deterministic challenge exists only inside this isolated test process.
@@ -67,6 +69,10 @@ with SessionLocal() as db:
                            answer='联调缓存答案', embedding='[1.0, 0.0]', model_name='test-embedding',
                            hit_count=2, created_at_ms=current_ms - 700, last_hit_at_ms=current_ms - 200,
                            expires_at_ms=current_ms + 86_400_000),
+        PromptVersionRecord(fingerprint=fingerprint('你是旧版中文客服助手。'), content='你是旧版中文客服助手。',
+                            length=len('你是旧版中文客服助手。'), captured_at_ms=current_ms - 5000),
+        PromptVersionRecord(fingerprint=fingerprint(SYSTEM_PROMPT), content=SYSTEM_PROMPT,
+                            length=len(SYSTEM_PROMPT), captured_at_ms=current_ms - 1000),
     ])
     db.commit()
     db.add(Complaint(id='CP-integration', user_id='U-test', session_id='S-test', message_id='MSG-test',

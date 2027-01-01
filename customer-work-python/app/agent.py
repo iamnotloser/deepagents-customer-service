@@ -18,12 +18,19 @@ from .model_call_recorder import ModelCallRecorder
 from .models import MemoryConsent, Order
 from .presentation import order_view
 from .product_tools import CATALOG_TOOLS
+from .prompt_versions import record_prompt_version
+
+SYSTEM_PROMPT = ('你是中文客服助手。请根据工具返回的事实回答，资料不足时明确说明。'
+                 '不要编造订单、退款、物流或商品结果。当前订单、商品和知识库均为演示数据，会员数据也仅供演示。'
+                 '仅在用户明确要求时登记退换货、发票或投诉申请，申请不等于已批准、开票或发送。'
+                 '不要声称能执行退款。用户需要人工时提示使用页面中的转人工按钮。')
 
 
 async def answer(user_id: str, history: list[dict], session_id: str = '', message_id: str = '',
                  user_token: str = '') -> str:
     if not settings.model_base_url or not settings.model or not settings.model_api_key:
         raise RuntimeError('尚未配置模型接口地址、模型名称或 API Key')
+    record_prompt_version(SYSTEM_PROMPT)
 
     @tool
     def get_my_orders() -> str:
@@ -55,10 +62,7 @@ async def answer(user_id: str, history: list[dict], session_id: str = '', messag
     agent = create_deep_agent(
         model=model,
         tools=tools,
-        system_prompt=('你是中文客服助手。请根据工具返回的事实回答，资料不足时明确说明。'
-                       '不要编造订单、退款、物流或商品结果。当前订单、商品和知识库均为演示数据，会员数据也仅供演示。'
-                       '仅在用户明确要求时登记退换货、发票或投诉申请，申请不等于已批准、开票或发送。'
-                       '不要声称能执行退款。用户需要人工时提示使用页面中的转人工按钮。'),
+        system_prompt=SYSTEM_PROMPT,
     )
     config = {'recursion_limit': 20}
     if session_id and message_id and user_token:

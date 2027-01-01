@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pathlib import Path
 from sqlalchemy import text
 
-from . import admin, admin_after_sales, admin_ai_audit, admin_business_outcome, admin_call_stats, admin_csat, admin_faq, admin_logs, admin_orders, admin_semantic_cache, admin_tickets, avatars, complaints, customer, customer_after_sales, managed_knowledge, member, socket, support
+from . import admin, admin_after_sales, admin_ai_audit, admin_business_outcome, admin_call_stats, admin_csat, admin_faq, admin_logs, admin_orders, admin_semantic_cache, admin_tickets, avatars, complaints, customer, customer_after_sales, managed_knowledge, member, prompt_versions, socket, support
 from .config import settings
 from .db import engine
 
@@ -52,6 +52,7 @@ app.include_router(admin_logs.router)
 app.include_router(admin_ai_audit.router)
 app.include_router(admin_business_outcome.router)
 app.include_router(admin_semantic_cache.router)
+app.include_router(prompt_versions.router)
 
 
 @app.get('/api/avatars/{key:path}', include_in_schema=False)

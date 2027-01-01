@@ -20,7 +20,7 @@ ROLE_PERMISSIONS = {
                         'agent-call-stats:view', 'agent-call-stats:delete', 'operation-log:view', 'ai-audit:view',
                         'business-outcome:view', 'semantic-cache:view', 'semantic-cache:evict',
                         'local-faq:view', 'local-faq:edit', 'knowledge-base:view', 'knowledge-base:edit',
-                        'knowledge-base:source-sync'}),
+                        'knowledge-base:source-sync', 'prompt-version:view'}),
     'AGENT': frozenset({'ticket:read', 'ticket:write', 'refund:read', 'user-ticket:view',
                         'user-ticket:claim', 'user-ticket:reply', 'user-ticket:edit',
                         'user-ticket:transfer', 'user-ticket:resolve', 'after-sales:view', 'user-order:view'}),
