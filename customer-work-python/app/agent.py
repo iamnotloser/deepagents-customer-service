@@ -11,10 +11,11 @@ from .agent_tools import (customer_application_tools, customer_complaint_query_t
                           customer_price_protection_tool, customer_progress_tool)
 from .config import settings
 from .db import SessionLocal
+from .faq_recall import search_faq
 from .memory import memory_store
 from .member import membership_tools
 from .model_call_recorder import ModelCallRecorder
-from .models import Knowledge, MemoryConsent, Order
+from .models import MemoryConsent, Order
 from .presentation import order_view
 from .product_tools import CATALOG_TOOLS
 
@@ -30,17 +31,6 @@ async def answer(user_id: str, history: list[dict], session_id: str = '', messag
         with SessionLocal() as db:
             rows = db.scalars(select(Order).where(Order.user_id == user_id).limit(20)).all()
             return json.dumps([order_view(o) for o in rows], ensure_ascii=False)
-
-    @tool
-    def search_faq(query: str) -> str:
-        """按用户的问题搜索当前演示知识库，返回匹配的问题与答案。"""
-        with SessionLocal() as db:
-            rows = db.scalars(select(Knowledge).limit(100)).all()
-            # Small deterministic demo search; not a vector retrieval implementation.
-            terms = set(query.strip())
-            ranked = sorted(rows, key=lambda x: len(terms.intersection(x.question)), reverse=True)
-            hits = [x for x in ranked if terms.intersection(x.question)][:3]
-            return json.dumps([{'question': x.question, 'answer': x.answer} for x in hits], ensure_ascii=False)
 
     @tool
     def recall_my_preferences() -> str:

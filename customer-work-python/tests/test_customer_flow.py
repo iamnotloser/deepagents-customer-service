@@ -2005,6 +2005,7 @@ def test_deep_agent_registers_authenticated_progress_tool(client, monkeypatch):
     assert 'query_complaint' in [item.name for item in captured['tools']]
     assert {'query_product', 'recommend_products', 'check_product_stock', 'query_product_promotions'} <= {item.name for item in captured['tools']}
     assert {'query_my_points', 'query_my_member_level'} <= {item.name for item in captured['tools']}
+    assert 'search_faq' in [item.name for item in captured['tools']]
     assert '订单、商品和知识库均为演示数据' in captured['system_prompt']
     assert 'file_complaint' not in [item.name for item in captured['tools']]
     assert captured['history'][0]['content'] == '进度如何'
@@ -2571,6 +2572,63 @@ def test_membership_tools_only_read_current_user_and_handle_missing_and_errors(c
     assert json.loads(member.membership_tools('missing-user')[0].invoke({}))['member'] is None
     monkeypatch.setattr(member, 'SessionLocal', lambda: (_ for _ in ()).throw(SQLAlchemyError('secret SQL')))
     failure = tools['query_my_points'].invoke({})
+    assert '暂时不可用' in failure and 'secret SQL' not in failure
+
+
+def test_chat_agent_can_recall_faq_with_source(client, monkeypatch):
+    import json
+    from types import SimpleNamespace
+    from app.models import Knowledge
+    owner = signup(client, 'faq-chat')
+    session = client.post('/api/customer/user/sessions', headers=headers(owner)).json()
+    with SessionLocal() as db:
+        db.add(Knowledge(question='物流如何查询', answer='请查看订单', keywords='物流', source='演示物流政策'))
+        db.commit()
+    captured = {}
+    monkeypatch.setattr(agent, 'answer', ORIGINAL_AGENT_ANSWER)
+    monkeypatch.setattr(agent, 'settings', SimpleNamespace(model_base_url='https://example.invalid/v1',
+                                                            model='test-model', model_api_key='test-only-key'))
+    monkeypatch.setattr(agent, 'ChatOpenAI', lambda **kwargs: object())
+    class FakeAgent:
+        async def ainvoke(self, data, config):
+            query = next(item for item in captured['tools'] if item.name == 'search_faq')
+            captured['result'] = json.loads(query.invoke({'query': '物流怎么查'}))
+            return {'messages': [SimpleNamespace(type='ai', tool_calls=[], text='演示物流政策：请查看订单。')]}
+    def fake_create(**kwargs):
+        captured['tools'] = kwargs['tools']
+        return FakeAgent()
+    monkeypatch.setattr(agent, 'create_deep_agent', fake_create)
+    _, bot_id = chat_exchange(client, owner, session['sessionId'], 'faq-chat-msg', '物流怎么查')
+    assert bot_id and captured['result']['hits'][0]['source'] == '演示物流政策'
+
+
+def test_faq_recall_filters_noise_prioritizes_keywords_and_preserves_sources(client, monkeypatch):
+    import json
+    from app import faq_recall
+    from app.models import Knowledge
+    assert faq_recall.key_terms('还可以退货吗') == ['退货']
+    assert faq_recall.key_terms('售  后 怎么申请') == ['售后', '申请']
+    assert faq_recall.key_terms('怎么') == []
+    with SessionLocal() as db:
+        db.add_all([Knowledge(question=f'物流信息 {i}', answer='物流信息', source='旧资料') for i in range(105)])
+        db.add_all([
+            Knowledge(question='物流退货步骤', answer='查看订单记录', source='客服手册'),
+            Knowledge(question='如何申请退款', answer='请提交申请', keywords='退款,售后', source='退款政策'),
+            Knowledge(question='支付方式', answer='支持付款', source=None),
+        ])
+        db.commit()
+    result = json.loads(faq_recall.search_faq.invoke({'query': '物流退货'}))
+    assert result['hits'][0]['question'] == '物流退货步骤'
+    assert result['hits'][0]['source'] == '客服手册'
+    assert all('物流信息' not in hit['question'] for hit in result['hits'])
+    result = json.loads(faq_recall.search_faq.invoke({'query': '我要退款'}))
+    assert result['hits'][0]['source'] == '退款政策'
+    assert all(hit['question'] != '支付方式' for hit in result['hits'])
+    assert json.loads(faq_recall.search_faq.invoke({'query': '怎么'}))['hits'] == []
+    assert 'error' in json.loads(faq_recall.search_faq.invoke({'query': 'x\ud800'}))
+    assert 'error' in json.loads(faq_recall.search_faq.invoke({'query': 'x' * 1001}))
+    monkeypatch.setattr(faq_recall, 'SessionLocal', lambda: (_ for _ in ()).throw(SQLAlchemyError('secret SQL')))
+    failure = faq_recall.search_faq.invoke({'query': '退款'})
     assert '暂时不可用' in failure and 'secret SQL' not in failure
 
 

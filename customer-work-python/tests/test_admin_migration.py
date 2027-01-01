@@ -31,6 +31,7 @@ def test_admin_migration_upgrade_and_downgrade(tmp_path):
         assert connection.execute("SELECT name FROM sqlite_master WHERE name='complaints'").fetchone()
         assert connection.execute("SELECT name FROM sqlite_master WHERE name='demo_products'").fetchone()
         assert connection.execute("SELECT name FROM sqlite_master WHERE name='demo_members'").fetchone()
+        assert {'keywords', 'source'} <= {row[1] for row in connection.execute('PRAGMA table_info(knowledge_faq)')}
         assert 'customer_request_key' in {row[1] for row in connection.execute('PRAGMA table_info(invoice_requests)')}
         invoice_indexes = {row[1]: row[2] for row in connection.execute('PRAGMA index_list(invoice_requests)')}
         assert invoice_indexes['ix_invoice_requests_customer_request_key'] == 1
@@ -56,11 +57,14 @@ def test_logistics_migration_preserves_existing_orders(tmp_path):
     with sqlite3.connect(database) as connection:
         connection.execute("INSERT INTO users (id, username, password_hash, nickname, phone, session_epoch) VALUES ('u', 'u', 'x', 'u', '', 0)")
         connection.execute("INSERT INTO demo_orders (id, user_id, product_name, amount, status, created_at_ms) VALUES ('o', 'u', 'product', '12', 'SHIPPED', 1)")
+        connection.execute("INSERT INTO knowledge_faq (question, answer) VALUES ('existing question', 'existing answer')")
     alembic('upgrade', 'head')
     with sqlite3.connect(database) as connection:
         assert connection.execute("SELECT amount, logistics_trace FROM demo_orders WHERE id='o'").fetchone() == ('12', None)
+        assert connection.execute('SELECT question, answer, keywords, source FROM knowledge_faq').fetchone() == ('existing question', 'existing answer', None, None)
         connection.execute("UPDATE demo_orders SET logistics_trace='delivered' WHERE id='o'")
     alembic('downgrade', 'c07f1a9d2b64')
     with sqlite3.connect(database) as connection:
         assert 'logistics_trace' not in {row[1] for row in connection.execute('PRAGMA table_info(demo_orders)')}
         assert connection.execute("SELECT amount FROM demo_orders WHERE id='o'").fetchone() == ('12',)
+        assert connection.execute('SELECT question, answer FROM knowledge_faq').fetchone() == ('existing question', 'existing answer')
