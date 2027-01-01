@@ -4589,3 +4589,72 @@ def test_login_carousel_images_public_and_admin(client):
     login_menu = [child for group in menu for child in group['children']
                   if child['path'] == '/system/login-image']
     assert len(login_menu) == 1 and login_menu[0]['name'] == '登录页图片'
+
+
+def test_system_tool_catalog_management(client):
+    from app.models import AdminAccount, SystemTool
+
+    with SessionLocal() as db:
+        db.add_all([
+            SystemTool(id=1, tool_code='httpclient', tool_name='HTTP请求工具', description='http请求工具',
+                       enabled=True, remark='原始备注', created_at_ms=1_700_000_000_000,
+                       updated_at_ms=1_700_000_000_000),
+            SystemTool(id=2, tool_code='devtoolbox', tool_name='开发者工具箱', description='本地工具箱',
+                       enabled=True, remark='', created_at_ms=1_700_000_001_000,
+                       updated_at_ms=1_700_000_001_000),
+        ])
+        admin_account = AdminAccount(id='ADM-st', username='st-admin', password_hash='unused',
+                                     nickname='工具管理员', role='ADMIN', enabled=True, session_epoch=0)
+        agent_account = AdminAccount(id='AGT-st', username='st-agent', password_hash='unused',
+                                     nickname='工具坐席', role='AGENT', enabled=True, session_epoch=0)
+        db.add_all([admin_account, agent_account])
+        db.commit()
+        auth = {'Authorization': 'Bearer ' + admin_security.issue_admin_token(admin_account)}
+        agent_auth = {'Authorization': 'Bearer ' + admin_security.issue_admin_token(agent_account)}
+
+    assert client.get('/api/system-tool').status_code == 401
+    assert client.get('/api/system-tool', headers=agent_auth).status_code == 403
+    listed = client.get('/api/system-tool', headers=auth).json()['data']
+    assert listed['total'] == 2
+    assert [item['toolCode'] for item in listed['list']] == ['httpclient', 'devtoolbox']
+    first = listed['list'][0]
+    assert first['enabled'] == 1 and first['description'] == 'http请求工具'
+    assert len(first['createTime']) == 19 and len(first['updateTime']) == 19
+
+    searched = client.get('/api/system-tool', params={'keyword': '开发者'}, headers=auth).json()['data']
+    assert searched['total'] == 1 and searched['list'][0]['toolCode'] == 'devtoolbox'
+    disabled = client.get('/api/system-tool', params={'status': 0}, headers=auth).json()['data']
+    assert disabled['total'] == 0
+
+    detail = client.get('/api/system-tool/1', headers=auth)
+    assert detail.status_code == 200 and detail.json()['data']['toolName'] == 'HTTP请求工具'
+    missing = client.get('/api/system-tool/999', headers=auth)
+    assert missing.status_code == 404 and missing.json()['message'] == '系统工具不存在: 999'
+
+    assert client.put('/api/system-tool/1', json={'toolName': '改名', 'enabled': 0}, headers=agent_auth).status_code == 403
+    blank = client.put('/api/system-tool/1', json={'toolName': '   ', 'enabled': 1}, headers=auth)
+    assert blank.status_code == 400 and blank.json()['message'] == 'toolName 不能为空'
+    assert client.put('/api/system-tool/1', json={'toolName': '改名', 'toolCode': 'hack'}, headers=auth).status_code == 422
+    assert client.put('/api/system-tool/1', json={'toolName': 'x' * 129}, headers=auth).status_code == 400
+    assert client.put('/api/system-tool/999', json={'toolName': '改名'}, headers=auth).status_code == 404
+
+    updated = client.put('/api/system-tool/1', json={
+        'toolName': ' HTTP 工具 ', 'description': ' 新描述 ', 'enabled': 0, 'remark': ' 新备注 '}, headers=auth)
+    assert updated.status_code == 200 and updated.json()['data'] is None
+    refreshed = client.get('/api/system-tool/1', headers=auth).json()['data']
+    assert refreshed['toolName'] == 'HTTP 工具' and refreshed['description'] == '新描述'
+    assert refreshed['remark'] == '新备注' and refreshed['enabled'] == 0
+    assert client.get('/api/system-tool', params={'status': 0}, headers=auth).json()['data']['total'] == 1
+    assert client.get('/api/system-tool', params={'status': 1}, headers=auth).json()['data']['total'] == 1
+
+    default_enabled = client.put('/api/system-tool/2', json={'toolName': '开发者工具箱'}, headers=auth)
+    assert default_enabled.status_code == 200
+    assert client.get('/api/system-tool/2', headers=auth).json()['data']['enabled'] == 1
+
+    menu = client.get('/api/menu/routes', headers=auth).json()['data']
+    tool_menu = [child for group in menu for child in group['children']
+                 if child['path'] == '/aiconfig/system-tool']
+    assert len(tool_menu) == 1 and tool_menu[0]['name'] == '系统工具'
+    agent_menu = client.get('/api/menu/routes', headers=agent_auth).json()['data']
+    assert all(child['path'] != '/aiconfig/system-tool'
+               for group in agent_menu for child in group['children'])
