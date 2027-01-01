@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pathlib import Path
 from sqlalchemy import text
 
-from . import admin, admin_after_sales, admin_ai_audit, admin_business_outcome, admin_call_stats, admin_csat, admin_faq, admin_logs, admin_orders, admin_semantic_cache, admin_tickets, avatars, complaints, customer, customer_after_sales, managed_knowledge, member, prompt_versions, sensitive_words, socket, support
+from . import admin, admin_after_sales, admin_ai_audit, admin_business_outcome, admin_call_stats, admin_csat, admin_faq, admin_logs, admin_orders, admin_semantic_cache, admin_tickets, avatars, complaints, customer, customer_after_sales, managed_knowledge, member, prompt_versions, rate_limit, sensitive_words, socket, support
 from .config import settings
 from .db import engine
 
@@ -54,6 +54,16 @@ app.include_router(admin_business_outcome.router)
 app.include_router(admin_semantic_cache.router)
 app.include_router(prompt_versions.router)
 app.include_router(sensitive_words.router)
+app.include_router(rate_limit.router)
+
+
+@app.middleware('http')
+async def rate_limit_middleware(request: Request, call_next):
+    retry_after = rate_limit.check_request(request)
+    if retry_after is not None:
+        return JSONResponse(status_code=429, content={'message': '请求过于频繁，请稍后重试'},
+                            headers={'Retry-After': str(retry_after)})
+    return await call_next(request)
 
 
 @app.get('/api/avatars/{key:path}', include_in_schema=False)

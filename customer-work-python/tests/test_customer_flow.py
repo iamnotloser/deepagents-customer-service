@@ -3991,3 +3991,99 @@ def test_sensitive_hit_log_page_and_stats_filters(client):
     filtered = client.get('/api/contentguard/hit-log/stats', params={'direction': 'OUTBOUND'},
                           headers=auth).json()['data']
     assert filtered['total'] == 1 and filtered['byAction'] == [{'label': 'MASK', 'total': 1}]
+
+
+def test_rate_limit_rule_admin_crud_permissions_and_menu(client):
+    with SessionLocal() as db:
+        admin_account = AdminAccount(id='ADM-rl', username='rl-admin', password_hash='unused', nickname='管理员',
+                                     role='ADMIN', enabled=True, session_epoch=0)
+        agent_account = AdminAccount(id='AGT-rl', username='rl-agent', password_hash='unused', nickname='坐席',
+                                     role='AGENT', enabled=True, session_epoch=0)
+        db.add_all([admin_account, agent_account])
+        db.commit()
+        auth = {'Authorization': admin_security.issue_admin_token(admin_account)}
+        agent_auth = {'Authorization': admin_security.issue_admin_token(agent_account)}
+    root = '/api/contentguard/rate-limit-rule'
+    assert client.get(f'{root}/page').status_code == 401
+    assert client.get(f'{root}/page', headers=agent_auth).status_code == 403
+    assert client.get(f'{root}/dimensions', headers=auth).json()['data'] == ['API_KEY', 'IP', 'GLOBAL']
+    assert client.get(f'{root}/algorithms', headers=auth).json()['data'] == ['FIXED_WINDOW', 'SLIDING_WINDOW']
+    assert client.get(f'{root}/page', headers=auth).json()['data'] == {
+        'pageNum': 1, 'pageSize': 10, 'total': 0, 'list': []}
+    payload = {'ruleName': '订单限流', 'pathPrefix': '/api/customer/user/orders', 'dimension': 'IP',
+               'limitCount': 30, 'algorithm': 'FIXED_WINDOW', 'windowSeconds': 60, 'priority': 10, 'enabled': True}
+    assert client.post(root, json=payload, headers=agent_auth).status_code == 403
+    assert client.post(root, json=payload, headers=auth).status_code == 200
+    duplicate = client.post(root, json=payload, headers=auth)
+    assert duplicate.status_code == 409 and duplicate.json()['message'] == '规则名已存在'
+    assert client.post(root, json={**payload, 'ruleName': 'x', 'pathPrefix': 'api/no-slash'},
+                       headers=auth).status_code == 400
+    assert client.post(root, json={**payload, 'ruleName': 'x', 'pathPrefix': '/'}, headers=auth).status_code == 400
+    assert client.post(root, json={**payload, 'ruleName': 'x', 'dimension': 'USER'}, headers=auth).status_code == 400
+    assert client.post(root, json={**payload, 'ruleName': 'x', 'algorithm': 'TOKEN'}, headers=auth).status_code == 400
+    assert client.post(root, json={**payload, 'ruleName': 'x', 'limitCount': 0}, headers=auth).status_code == 422
+    assert client.post(root, json={**payload, 'ruleName': 'x', 'windowSeconds': 3601}, headers=auth).status_code == 422
+    assert client.post(root, json={**payload, 'ruleName': 'x', 'priority': 10000}, headers=auth).status_code == 422
+    assert client.post(root, json={**payload, 'ruleName': '兜底规则', 'priority': 5, 'dimension': 'GLOBAL',
+                                   'algorithm': 'SLIDING_WINDOW', 'enabled': False}, headers=auth).status_code == 200
+    page = client.get(f'{root}/page', headers=auth).json()['data']
+    assert page['total'] == 2 and [item['ruleName'] for item in page['list']] == ['兜底规则', '订单限流']
+    assert page['list'][0] == {'id': page['list'][0]['id'], 'ruleName': '兜底规则',
+        'pathPrefix': '/api/customer/user/orders', 'dimension': 'GLOBAL', 'limitCount': 30,
+        'algorithm': 'SLIDING_WINDOW', 'windowSeconds': 60, 'priority': 5, 'enabled': False,
+        'createdAtMs': page['list'][0]['createdAtMs'], 'updatedAtMs': page['list'][0]['updatedAtMs']}
+    assert client.get(f'{root}/page', params={'keyword': '订单'}, headers=auth).json()['data']['total'] == 1
+    assert client.get(f'{root}/page', params={'keyword': 'customer/user'}, headers=auth).json()['data']['total'] == 2
+    assert client.get(f'{root}/page', params={'status': 1}, headers=auth).json()['data']['total'] == 1
+    rule_id = page['list'][1]['id']
+    assert client.put(f'{root}/{rule_id}', json={**payload, 'limitCount': 50}, headers=agent_auth).status_code == 403
+    assert client.put(f'{root}/{rule_id}', json={**payload, 'limitCount': 50}, headers=auth).status_code == 200
+    assert client.put(f'{root}/{rule_id}', json={**payload, 'ruleName': '兜底规则'}, headers=auth).status_code == 409
+    assert client.put(f'{root}/{rule_id}/enabled', params={'enabled': 'false'}, headers=auth).status_code == 200
+    assert client.get(f'{root}/page', params={'status': 0}, headers=auth).json()['data']['total'] == 2
+    assert client.put(f'{root}/{rule_id}/enabled', params={'enabled': 'true'}, headers=agent_auth).status_code == 403
+    assert client.delete(f'{root}/{rule_id}', headers=agent_auth).status_code == 403
+    assert client.delete(f'{root}/{rule_id}', headers=auth).status_code == 200
+    assert client.delete(f'{root}/{rule_id}', headers=auth).status_code == 404
+    assert client.put(f'{root}/999999', json=payload, headers=auth).status_code == 404
+    assert client.put(f'{root}/999999/enabled', params={'enabled': 'true'}, headers=auth).status_code == 404
+    menu = client.get('/api/menu/routes', headers=auth).json()['data']
+    assert any(child['path'] == '/contentguard/rate-limit' for group in menu for child in group['children'])
+    agent_menu = client.get('/api/menu/routes', headers=agent_auth).json()['data']
+    assert all(child['path'] != '/contentguard/rate-limit' for group in agent_menu for child in group['children'])
+
+
+def test_rate_limit_rules_enforced_by_middleware(client):
+    import time
+    from app.rate_limit import LIMITER
+    LIMITER.reset()
+    with SessionLocal() as db:
+        account = AdminAccount(id='ADM-rle', username='rle-admin', password_hash='unused', nickname='管理员',
+                               role='ADMIN', enabled=True, session_epoch=0)
+        db.add(account)
+        db.commit()
+        auth = {'Authorization': admin_security.issue_admin_token(account)}
+    root = '/api/contentguard/rate-limit-rule'
+    path = '/api/customer/user/orders'
+    payload = {'ruleName': '订单滑动限流', 'pathPrefix': path, 'dimension': 'IP', 'limitCount': 2,
+               'algorithm': 'SLIDING_WINDOW', 'windowSeconds': 1, 'priority': 10, 'enabled': True}
+    assert client.post(root, json=payload, headers=auth).status_code == 200
+    assert client.get(path).status_code == 401
+    assert client.get(path).status_code == 401
+    limited = client.get(path)
+    assert limited.status_code == 429 and limited.json() == {'message': '请求过于频繁，请稍后重试'}
+    assert limited.headers['Retry-After'] == '1'
+    time.sleep(1.05)
+    assert client.get(path).status_code == 401
+    rule_id = client.get(f'{root}/page', headers=auth).json()['data']['list'][0]['id']
+    assert client.put(f'{root}/{rule_id}/enabled', params={'enabled': 'false'}, headers=auth).status_code == 200
+    assert client.get(path).status_code == 401
+    assert client.put(f'{root}/{rule_id}/enabled', params={'enabled': 'true'}, headers=auth).status_code == 200
+    key_rule = {'ruleName': '按Key限流', 'pathPrefix': path, 'dimension': 'API_KEY', 'limitCount': 1,
+                'algorithm': 'FIXED_WINDOW', 'windowSeconds': 60, 'priority': 1, 'enabled': True}
+    assert client.post(root, json=key_rule, headers=auth).status_code == 200
+    assert client.get(path, headers={'X-API-Key': 'key-a'}).status_code == 401
+    assert client.get(path, headers={'X-API-Key': 'key-a'}).status_code == 429
+    assert client.get(path, headers={'X-API-Key': 'key-b'}).status_code == 401
+    assert client.put(f'{root}/{rule_id}/enabled', params={'enabled': 'false'}, headers=auth).status_code == 200
+    LIMITER.reset()

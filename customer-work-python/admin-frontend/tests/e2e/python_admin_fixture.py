@@ -17,7 +17,7 @@ from app import admin_captcha
 from app.db import Base, SessionLocal, engine
 from app.main import app
 from app.faq_recall import search_faq
-from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, Complaint, CsatSurvey, InvoiceRequest, Message, ModelCallObservation, Order, PromptVersionRecord, SemanticCacheEntry, SensitiveWord, SensitiveWordHitLog, Ticket, User
+from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, Complaint, CsatSurvey, InvoiceRequest, Message, ModelCallObservation, Order, PromptVersionRecord, RateLimitRule, SemanticCacheEntry, SensitiveWord, SensitiveWordHitLog, Ticket, User
 from app.agent import SYSTEM_PROMPT
 from app.prompt_versions import fingerprint
 from app.security import passwords
@@ -85,6 +85,9 @@ with SessionLocal() as db:
                             words_text='竞品词B,测试词A', categories_json='["COMPETITOR","CUSTOM"]',
                             hit_count=2, agent_name='客服助手', session_id='联调会话1', user_id='U-1001',
                             snippet='模型输出片段', created_at_ms=current_ms - 200),
+        RateLimitRule(rule_name='联调限流规则', path_prefix='/api/customer/user/orders', dimension='IP',
+                      limit_count=30, algorithm='FIXED_WINDOW', window_seconds=60, priority=10,
+                      enabled=False, created_at_ms=current_ms - 700, updated_at_ms=current_ms - 700),
     ])
     db.commit()
     db.add(Complaint(id='CP-integration', user_id='U-test', session_id='S-test', message_id='MSG-test',

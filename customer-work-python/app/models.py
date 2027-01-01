@@ -330,6 +330,21 @@ class SensitiveWordHitLog(Base):
     created_at_ms: Mapped[int] = mapped_column(BigInteger, index=True)
 
 
+class RateLimitRule(Base):
+    __tablename__ = 'rate_limit_rules'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    rule_name: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    path_prefix: Mapped[str] = mapped_column(String(256))
+    dimension: Mapped[str] = mapped_column(String(16))
+    limit_count: Mapped[int] = mapped_column(Integer)
+    algorithm: Mapped[str] = mapped_column(String(24))
+    window_seconds: Mapped[int] = mapped_column(Integer)
+    priority: Mapped[int] = mapped_column(Integer)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+    updated_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
 class PromptVersionRecord(Base):
     __tablename__ = 'prompt_version_records'
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
