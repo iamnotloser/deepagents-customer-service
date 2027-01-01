@@ -13,6 +13,8 @@ TEST_ATTACHMENT_DIR = Path(tempfile.gettempdir()) / f'customer-work-test-attachm
 os.environ['ATTACHMENT_DIR'] = TEST_ATTACHMENT_DIR.as_posix()
 TEST_AVATAR_DIR = Path(tempfile.gettempdir()) / f'customer-work-test-avatars-{uuid4().hex}'
 os.environ['AVATAR_DIR'] = TEST_AVATAR_DIR.as_posix()
+TEST_LOGIN_IMAGE_DIR = Path(tempfile.gettempdir()) / f'customer-work-test-login-images-{uuid4().hex}'
+os.environ['LOGIN_IMAGE_DIR'] = TEST_LOGIN_IMAGE_DIR.as_posix()
 
 import pytest
 from fastapi import HTTPException
@@ -4478,3 +4480,112 @@ def test_admin_subject_quota_enforcement(client, monkeypatch):
         assert (hit.subject_id, hit.level_code, hit.limit_kind, hit.used, hit.limit_value, hit.resource) == \
             ('ADM-aq', 'aq-strict', 'REQUEST', 1, 1, path)
     assert client.get('/api/subject-quota/levels', headers=auth).status_code == 200
+
+
+def test_login_carousel_images_public_and_admin(client):
+    from app.models import AdminAccount, LoginCarouselImage
+
+    def png_bytes(width: int, height: int) -> bytes:
+        return (b'\x89PNG\r\n\x1a\n' + b'\x00\x00\x00\rIHDR'
+                + width.to_bytes(4, 'big') + height.to_bytes(4, 'big') + b'\x08\x02\x00\x00\x00')
+
+    with SessionLocal() as db:
+        admin_account = AdminAccount(id='ADM-li', username='li-admin', password_hash='unused',
+                                     nickname='图片管理员', role='ADMIN', enabled=True, session_epoch=0)
+        agent_account = AdminAccount(id='AGT-li', username='li-agent', password_hash='unused',
+                                     nickname='图片坐席', role='AGENT', enabled=True, session_epoch=0)
+        db.add_all([admin_account, agent_account])
+        db.commit()
+        auth = {'Authorization': 'Bearer ' + admin_security.issue_admin_token(admin_account)}
+        agent_auth = {'Authorization': 'Bearer ' + admin_security.issue_admin_token(agent_account)}
+
+    assert client.get('/api/login-images/list').json()['data'] == []
+    assert client.get('/api/system/login-image').status_code == 401
+    assert client.get('/api/system/login-image', headers=agent_auth).status_code == 403
+
+    first = client.post('/api/system/login-image', headers=auth, files={
+        'file': ('banner-one.png', png_bytes(1280, 720), 'image/png')})
+    assert first.status_code == 200
+    first_data = first.json()['data']
+    assert first_data['imageName'] == 'banner-one.png' and first_data['sortOrder'] == 1
+    assert first_data['enabled'] is True
+    assert first_data['imageUrl'].startswith('/api/login-images/') and first_data['imageUrl'].endswith('.png')
+    key = first_data['imageUrl'][len('/api/login-images/'):]
+    assert (TEST_LOGIN_IMAGE_DIR / key).read_bytes() == png_bytes(1280, 720)
+    assert len(first_data['createTime']) == 19 and len(first_data['updateTime']) == 19
+
+    second = client.post('/api/system/login-image', headers=auth, files={
+        'file': ('banner-two.png', png_bytes(1920, 1080), 'image/png')})
+    assert second.status_code == 200
+    second_data = second.json()['data']
+    assert second_data['sortOrder'] == 2
+    assert client.get('/api/login-images/list').json()['data'] == [first_data['imageUrl'], second_data['imageUrl']]
+    served = client.get(first_data['imageUrl'])
+    assert served.status_code == 200 and served.content == png_bytes(1280, 720)
+    assert served.headers['content-type'].startswith('image/png')
+    assert 'max-age=604800' in served.headers['cache-control']
+
+    assert client.post('/api/system/login-image', headers=agent_auth, files={
+        'file': ('x.png', png_bytes(1280, 720), 'image/png')}).status_code == 403
+    assert client.post('/api/system/login-image', headers=auth, files={
+        'file': ('empty.png', b'', 'image/png')}).status_code == 400
+    assert client.post('/api/system/login-image', headers=auth, files={
+        'file': ('noext', png_bytes(1280, 720), 'image/png')}).status_code == 400
+    assert client.post('/api/system/login-image', headers=auth, files={
+        'file': ('banner.gif', png_bytes(1280, 720), 'image/gif')}).status_code == 400
+    big = client.post('/api/system/login-image', headers=auth, files={
+        'file': ('big.png', png_bytes(1280, 720) + b'0' * (5 * 1024 * 1024), 'image/png')})
+    assert big.status_code == 400 and big.json()['message'] == '图片大小超过 5MB 限制'
+    low = client.post('/api/system/login-image', headers=auth, files={
+        'file': ('low.png', png_bytes(640, 480), 'image/png')})
+    assert low.status_code == 400
+    assert '图片分辨率过低（640×480）' in low.json()['message']
+    broken = client.post('/api/system/login-image', headers=auth, files={
+        'file': ('broken.jpg', b'\xff\xd8\xff', 'image/jpeg')})
+    assert broken.status_code == 400 and broken.json()['message'] == '图片读取失败'
+    webp = client.post('/api/system/login-image', headers=auth, files={
+        'file': ('banner.webp', b'RIFFxxxxWEBP', 'image/webp')})
+    assert webp.status_code == 200
+    webp_data = webp.json()['data']
+    assert webp_data['sortOrder'] == 3
+
+    assert client.put('/api/system/login-image/reorder', json={'ids': [second_data['id']]},
+                      headers=auth).status_code == 400
+    assert client.put('/api/system/login-image/reorder',
+                      json={'ids': [second_data['id'], first_data['id'], webp_data['id']]},
+                      headers=agent_auth).status_code == 403
+    assert client.put('/api/system/login-image/reorder',
+                      json={'ids': [second_data['id'], first_data['id'], webp_data['id']]},
+                      headers=auth).status_code == 200
+    reordered = client.get('/api/system/login-image', headers=auth).json()['data']
+    assert [item['imageName'] for item in reordered] == ['banner-two.png', 'banner-one.png', 'banner.webp']
+    assert [item['sortOrder'] for item in reordered] == [1, 2, 3]
+
+    assert client.put(f"/api/system/login-image/{first_data['id']}/enabled", json={'enabled': False},
+                      headers=auth).status_code == 200
+    assert client.get('/api/login-images/list').json()['data'] == [second_data['imageUrl'], webp_data['imageUrl']]
+    assert client.put('/api/system/login-image/999999/enabled', json={'enabled': False},
+                      headers=auth).status_code == 404
+
+    assert client.delete(f"/api/system/login-image/{first_data['id']}", headers=agent_auth).status_code == 403
+    assert client.delete(f"/api/system/login-image/{first_data['id']}", headers=auth).status_code == 200
+    assert not (TEST_LOGIN_IMAGE_DIR / key).exists()
+    assert client.get(first_data['imageUrl']).status_code == 404
+    assert client.delete(f"/api/system/login-image/{first_data['id']}", headers=auth).status_code == 404
+
+    with SessionLocal() as db:
+        for index in range(9):
+            db.add(LoginCarouselImage(image_name=f'extra-{index}.png',
+                                      image_url=f'/api/login-images/202601/login-image-00000000-0000-0000-0000-{index:012d}.png',
+                                      sort_order=10 + index, enabled=True,
+                                      created_at_ms=1, updated_at_ms=1))
+        db.commit()
+    full = client.post('/api/system/login-image', headers=auth, files={
+        'file': ('overflow.png', png_bytes(1280, 720), 'image/png')})
+    assert full.status_code == 400
+    assert full.json()['message'] == '轮播图数量已达上限 10 张，请先删除旧图'
+
+    menu = client.get('/api/menu/routes', headers=auth).json()['data']
+    login_menu = [child for group in menu for child in group['children']
+                  if child['path'] == '/system/login-image']
+    assert len(login_menu) == 1 and login_menu[0]['name'] == '登录页图片'

@@ -167,7 +167,7 @@ def menu_routes(account: AdminAccount = Depends(current_admin)):
                        'capabilities': None, 'dynamic': False, 'children': children})
     if any(permission in permissions for permission in ('agent-call-stats:view', 'operation-log:view',
                                                         'ai-audit:view', 'semantic-cache:view',
-                                                        'prompt-version:view')):
+                                                        'prompt-version:view', 'login-image:view')):
         children = []
         if 'agent-call-stats:view' in permissions:
             children.append({'id': 141, 'name': '调用统计', 'path': '/system/agent-call-stats', 'icon': 'DataAnalysis',
@@ -188,6 +188,10 @@ def menu_routes(account: AdminAccount = Depends(current_admin)):
         if 'prompt-version:view' in permissions:
             children.append({'id': 145, 'name': 'Prompt 版本', 'path': '/ops/prompt-version', 'icon': 'Tickets',
                              'iconType': 'library', 'permCode': 'prompt-version', 'sort': 5, 'agentCode': None,
+                             'capabilities': None, 'dynamic': False, 'children': []})
+        if 'login-image:view' in permissions:
+            children.append({'id': 146, 'name': '登录页图片', 'path': '/system/login-image', 'icon': 'Picture',
+                             'iconType': 'library', 'permCode': 'login-image', 'sort': 6, 'agentCode': None,
                              'capabilities': None, 'dynamic': False, 'children': []})
         groups.append({'id': 140, 'name': '系统', 'path': None, 'icon': 'Setting',
                        'iconType': 'library', 'permCode': 'system', 'sort': 2, 'agentCode': None,

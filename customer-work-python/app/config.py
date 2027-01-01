@@ -23,6 +23,9 @@ class Settings:
     avatar_dir: str = os.getenv(
         'AVATAR_DIR', str(Path(__file__).resolve().parent.parent / 'uploads' / 'avatars')
     )
+    login_image_dir: str = os.getenv(
+        'LOGIN_IMAGE_DIR', str(Path(__file__).resolve().parent.parent / 'uploads' / 'login-images')
+    )
     # 保留配置兼容；语义缓存因隔离与意图校验未完成而暂停，配置不能启用。
     semantic_cache_enabled: bool = os.getenv('SEMANTIC_CACHE_ENABLED', '').strip().lower() in ('1', 'true', 'yes')
     embedding_model: str = os.getenv('EMBEDDING_MODEL', '')

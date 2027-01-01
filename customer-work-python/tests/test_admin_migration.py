@@ -46,6 +46,7 @@ def test_admin_migration_upgrade_and_downgrade(tmp_path):
         assert connection.execute("SELECT name FROM sqlite_master WHERE name='rate_limit_rules'").fetchone()
         assert connection.execute("SELECT name FROM sqlite_master WHERE name='subject_quota_levels'").fetchone()
         assert connection.execute("SELECT name FROM sqlite_master WHERE name='subject_quota_hits'").fetchone()
+        assert connection.execute("SELECT name FROM sqlite_master WHERE name='login_carousel_images'").fetchone()
         assert 'level_code' in columns
         assert 'level_code' in {row[1] for row in connection.execute('PRAGMA table_info(users)')}
         assert {row[0] for row in connection.execute('SELECT level_code FROM subject_quota_levels')} == \
@@ -61,7 +62,7 @@ def test_admin_migration_upgrade_and_downgrade(tmp_path):
         assert not connection.execute("SELECT name FROM sqlite_master WHERE name='admin_accounts'").fetchall()
         assert 'actor_id' not in {row[1] for row in connection.execute('PRAGMA table_info(ticket_events)')}
         assert not connection.execute("SELECT name FROM sqlite_master WHERE name IN ('after_sales_requests','invoice_requests','semantic_cache_entries','complaints','demo_products','demo_members')").fetchall()
-        assert not connection.execute("SELECT name FROM sqlite_master WHERE name IN ('subject_quota_levels','subject_quota_hits')").fetchall()
+        assert not connection.execute("SELECT name FROM sqlite_master WHERE name IN ('subject_quota_levels','subject_quota_hits','login_carousel_images')").fetchall()
         assert 'level_code' not in {row[1] for row in connection.execute('PRAGMA table_info(users)')}
 
 

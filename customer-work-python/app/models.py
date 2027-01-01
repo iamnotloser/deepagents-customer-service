@@ -380,6 +380,18 @@ class SubjectQuotaHit(Base):
     created_at_ms: Mapped[int] = mapped_column(BigInteger, index=True)
 
 
+class LoginCarouselImage(Base):
+    """登录页轮播背景图：本地上传，按 sort_order 排序展示启用项。"""
+    __tablename__ = 'login_carousel_images'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    image_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    image_url: Mapped[str] = mapped_column(String(255))
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+    updated_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
 class PromptVersionRecord(Base):
     __tablename__ = 'prompt_version_records'
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
