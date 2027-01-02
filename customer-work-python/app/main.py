@@ -20,9 +20,15 @@ from .db import Base, engine
 class RedactWebSocketToken(logging.Filter):
     """The legacy frontend sends its token in a WebSocket query string."""
     def filter(self, record: logging.LogRecord) -> bool:
-        message = record.getMessage()
-        record.msg = re.sub(r'([?&]token=)[^&\s"\]]+', r'\1[redacted]', message, flags=re.IGNORECASE)
-        record.args = ()
+        def redact(value):
+            return re.sub(r'([?&]token=)[^&\s"\]]+', r'\1[redacted]', value, flags=re.IGNORECASE) if isinstance(value, str) else value
+        # Uvicorn's AccessFormatter consumes the original five typed arguments.
+        # Redact each string without flattening that structured log record.
+        record.msg = redact(record.msg)
+        if isinstance(record.args, tuple):
+            record.args = tuple(redact(value) for value in record.args)
+        elif isinstance(record.args, dict):
+            record.args = {key: redact(value) for key, value in record.args.items()}
         return True
 
 
