@@ -41,6 +41,10 @@ from app.models import SystemTool
 from app.faq_recall import search_faq
 from app.models import AdminAccount, AfterSalesRequest, ApprovalRequest, Complaint, CsatSurvey, InvoiceRequest, Message, ModelCallObservation, Order, PromptVersionRecord, RateLimitRule, SemanticCacheEntry, SensitiveWord, SensitiveWordHitLog, SubjectQuotaHit, SubjectQuotaLevel, Ticket, User
 from app.agent import SYSTEM_PROMPT
+from app import agent
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage,ToolMessage
+from langchain_core.outputs import ChatGeneration,ChatResult
 from app.prompt_versions import fingerprint
 from app.security import passwords
 
@@ -147,6 +151,34 @@ async def test_embeddings(request: Request):
 
 # No real provider requests or paid traffic in the browser suite.
 admin_runtime.probe = lambda *_args: True
+
+class LocalFaqModel(BaseChatModel):
+    @property
+    def _llm_type(self): return 'isolated-admin-faq-model'
+    def bind_tools(self,tools,**kwargs): return self
+    def get_num_tokens(self,text): return len(text)//3+1
+    def get_num_tokens_from_messages(self,messages,tools=None): return sum(self.get_num_tokens(str(message.content)) for message in messages)
+    def _generate(self,messages,stop=None,run_manager=None,**kwargs):
+        value=AIMessage(content='原生 FAQ 检索已完成 [1]。') if any(isinstance(message,ToolMessage) for message in messages) else AIMessage(
+            content='',tool_calls=[{'name':'search_faq','args':{'query':'物流怎么查'},'id':'native-faq-call','type':'tool_call'}])
+        return ChatResult(generations=[ChatGeneration(message=value)])
+
+agent.ChatOpenAI=lambda **_kwargs:LocalFaqModel()
+agent.check_destination=lambda *_args:None
+
+@app.post('/__test/native-faq')
+async def native_faq(request: Request):
+    token=request.headers.get('authorization','').removeprefix('Bearer ').strip()
+    with SessionLocal() as db:
+        user_id=user_from_token(db,token).id
+        db.add(Message(message_id='MSG-native-faq',session_id='S-call',ticket_id='T-call',sender_type='USER',sender_id=user_id,
+            content='物流怎么查',created_at_ms=time.time_ns()//1_000_000)); db.commit()
+    reply=await agent.answer(user_id,[{'role':'user','content':'物流怎么查'}],'S-call','MSG-native-faq',token)
+    with SessionLocal() as db:
+        reply.knowledge.validate(db,lock=True)
+        db.add(Message(message_id='MSG-native-faq-answer',reply_to_message_id='MSG-native-faq',session_id='S-call',ticket_id='T-call',
+            sender_type='BOT',content=str(reply),answer_evidence_json=reply.evidence_json,created_at_ms=time.time_ns()//1_000_000)); db.commit()
+    return {'messageId':'MSG-native-faq-answer'}
 
 @app.get('/__test/runtime')
 def test_runtime():

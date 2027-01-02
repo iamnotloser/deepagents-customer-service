@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
+import { useAuthStore } from '@/store/auth'
+import { useAuthSubmissionScope } from '@/composables/useAuthSubmissionScope'
 import { getAiAudit, pageAiAudit, type AiAuditDetail, type AiAuditQuery, type AiAuditRow } from '@/api/aiAudit'
 import { usePagedList } from '@/composables/usePagedList'
 import CrudLoadState from '@/components/CrudLoadState.vue'
@@ -25,18 +27,22 @@ const detail = ref<AiAuditDetail | null>(null)
 const detailTarget = ref('')
 const detailLoading = ref(false)
 const detailFailed = ref(false)
+const auth=useAuthStore(),captureIdentity=useAuthSubmissionScope()
+let detailEpoch=0
 
 /** 抽屉沿用当前行目标；失败时保留空内容并允许重试，不展示上一条记录的证据。 */
 async function loadDetail(id: string) {
+  const current=captureIdentity(),epoch=++detailEpoch
+  const active=()=>current() && detailVisible.value && detailTarget.value===id && epoch===detailEpoch
   detailLoading.value = true
   detailFailed.value = false
   try {
-    detail.value = await getAiAudit(id)
+    const loaded=await getAiAudit(id)
+    if (active()) detail.value=loaded
   } catch {
-    detail.value = null
-    detailFailed.value = true
+    if (active()) { detail.value = null; detailFailed.value = true }
   } finally {
-    detailLoading.value = false
+    if (active()) detailLoading.value = false
   }
 }
 
@@ -52,6 +58,8 @@ function statusLabel(row: AiAuditRow) {
 }
 
 onMounted(loadList)
+watch(detailVisible,value=>{ if (!value) { detailEpoch++; detail.value=null; detailLoading.value=false } })
+watch([()=>auth.token,()=>auth.loginGeneration,()=>auth.permissions.join('\0')],()=>{ detailEpoch++; detailVisible.value=false; detail.value=null })
 </script>
 
 <template>
@@ -135,7 +143,31 @@ onMounted(loadList)
           </div>
           <div class="detail-block">
             <div class="detail-block-title">回答</div>
-            <div class="detail-text">{{ detail.answer || '未找到该次调用之后的机器人回复' }}</div>
+            <div class="detail-text">{{ detail.answer || '未找到本轮已保存的机器人回复' }}</div>
+            <p v-if="detail.answerAssociation" class="muted">回复关联：{{ detail.answerAssociation.status }} · {{ detail.answerAssociation.messageId || '未保存' }}</p>
+          </div>
+
+          <div v-if="detail.turnCapture || detail.tools?.length || detail.knowledge?.length" class="detail-block">
+            <div class="detail-block-title">本轮执行证据</div>
+            <el-descriptions v-if="detail.turnCapture" :column="2" border size="small">
+              <el-descriptions-item label="处理状态">{{ detail.turnCapture.status }}</el-descriptions-item>
+              <el-descriptions-item label="智能体版本">{{ detail.turnCapture.agentRevision ?? '环境配置' }}</el-descriptions-item>
+              <el-descriptions-item label="Prompt 指纹">{{ detail.turnCapture.promptFingerprint || '未采集' }}</el-descriptions-item>
+              <el-descriptions-item label="工具采集">{{ detail.turnCapture.toolCaptureStatus }}</el-descriptions-item>
+              <el-descriptions-item label="检索采集">{{ detail.turnCapture.knowledgeCaptureStatus }}</el-descriptions-item>
+            </el-descriptions>
+            <h3>工具调用</h3>
+            <el-table :data="detail.tools ?? []" size="small" empty-text="本轮没有已记录工具调用">
+              <el-table-column prop="name" label="工具" min-width="150"/><el-table-column prop="kind" label="类型"/>
+              <el-table-column prop="status" label="状态"/><el-table-column prop="durationMs" label="耗时 ms"/>
+            </el-table>
+            <p v-if="detail.toolsTruncated" class="muted">共 {{ detail.toolsTotal }} 条，仅显示前 200 条。</p>
+            <h3>知识检索</h3>
+            <el-table :data="detail.knowledge ?? []" size="small" empty-text="本轮没有已记录检索">
+              <el-table-column prop="kind" label="来源类型"/><el-table-column prop="status" label="状态"/>
+              <el-table-column prop="hitCount" label="命中"/><el-table-column prop="durationMs" label="耗时 ms"/>
+              <el-table-column prop="errorCode" label="原因"/>
+            </el-table>
           </div>
 
           <div class="detail-block">
@@ -181,7 +213,7 @@ onMounted(loadList)
               <el-table-column prop="createdAt" label="时间" width="160" />
               <el-table-column prop="note" label="备注" min-width="140" show-overflow-tooltip />
             </el-table>
-            <div class="muted note-line">工具与知识检索调用未采集，事件表只记录已提交的工单事实。</div>
+            <div v-if="!detail.turnCapture && !detail.knowledge?.length" class="muted note-line">工具与知识检索调用未采集，事件表只记录已提交的工单事实。</div>
           </div>
 
           <div class="detail-block">

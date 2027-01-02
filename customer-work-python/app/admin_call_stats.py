@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from .admin import require_permission, result
 from .db import get_db
-from .models import AdminAccount, Message, ModelCallObservation, Ticket, User
+from .models import AdminAccount, Message, ModelCallObservation, Ticket, User,AgentTurnObservation
 
 router = APIRouter(prefix='/api/agent-call-stats')
 
@@ -92,23 +92,34 @@ def scoped(*columns, items: list):
 
 
 def message_texts(db: Session, observations: list[ModelCallObservation]) -> dict[str, tuple[str, str]]:
-    """问题取被调用的用户消息，回答取同会话中该消息之后的第一条机器人消息，均可从已存消息核对。"""
-    texts = {observation.id: ('', '') for observation in observations}
+    return {identity:(link['question'].content if link['question'] else '',link['answer'].content if link['answer'] else '')
+        for identity,link in answer_links(db,observations).items()}
+
+
+def answer_links(db,observations):
+    """Explicit reply links first; legacy association never crosses the next user question."""
+    links={observation.id:{'question':None,'answer':None,'kind':'NOT_RECORDED'} for observation in observations}
     if not observations:
-        return texts
+        return links
     questions = {message.message_id: message for message in db.scalars(
         select(Message).where(Message.message_id.in_([item.message_id for item in observations])))}
-    bots = db.scalars(select(Message).where(
-        Message.session_id.in_({item.session_id for item in observations}), Message.sender_type == 'BOT'
-    ).order_by(Message.created_at_ms)).all()
+    messages=db.scalars(select(Message).where(Message.session_id.in_({item.session_id for item in observations}))
+        .order_by(Message.id)).all()
+    recorded_turns=set(db.scalars(select(AgentTurnObservation.message_id).where(
+        AgentTurnObservation.message_id.in_([item.message_id for item in observations]))))
     for observation in observations:
         question = questions.get(observation.message_id)
-        if question is None:
+        if question is None or question.sender_type!='USER' or question.session_id!=observation.session_id:
             continue
-        answer = next((bot.content for bot in bots
-                       if bot.session_id == observation.session_id and bot.created_at_ms >= question.created_at_ms), '')
-        texts[observation.id] = (question.content, answer)
-    return texts
+        linked=next((item for item in messages if item.sender_type=='BOT' and item.reply_to_message_id==question.message_id
+            and item.session_id==question.session_id and item.ticket_id==question.ticket_id and item.id>question.id),None)
+        next_question=next((item.id for item in messages if item.session_id==question.session_id and item.sender_type=='USER' and item.id>question.id),None)
+        legacy=next((item for item in messages if item.sender_type=='BOT' and item.reply_to_message_id is None
+            and item.session_id==question.session_id and item.ticket_id==question.ticket_id and item.id>question.id
+            and (next_question is None or item.id<next_question)),None)
+        if question.message_id in recorded_turns: legacy=None
+        links[observation.id]={'question':question,'answer':linked or legacy,'kind':'RECORDED' if linked else 'LEGACY_INFERRED' if legacy else 'NOT_PERSISTED'}
+    return links
 
 
 def row_view(observation: ModelCallObservation, user_id: str, username: str,

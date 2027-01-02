@@ -10,7 +10,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .admin import require_permission, result
-from .admin_security import has_permission
 from .customer import now_ms
 from .db import get_db
 from .models import AdminAccount, FaqChangeEvent, Knowledge
@@ -21,15 +20,9 @@ can_edit = require_permission('local-faq:edit', '没有 FAQ 管理权限')
 
 
 def lock_editing_account(db: Session, account: AdminAccount) -> AdminAccount:
-    # Serialize with session revocation or role changes before modifying customer-visible content.
-    epoch = account.session_epoch
-    current = db.scalar(select(AdminAccount).where(AdminAccount.id == account.id).with_for_update()
-                        .execution_options(populate_existing=True))
-    if not current or not current.enabled or current.session_epoch != epoch:
-        raise HTTPException(401, '后台登录已失效')
-    if not has_permission(current, 'local-faq:edit'):
-        raise HTTPException(403, '没有 FAQ 管理权限')
-    return current
+    from .admin_runtime import lock_config
+    lock_config(db,account,'local-faq:edit')
+    return db.get(AdminAccount,account.id)
 
 
 class FaqInput(BaseModel):
@@ -96,7 +89,7 @@ def create(data: CreateFaq, account: AdminAccount = Depends(can_edit), db: Sessi
     creation_key = str(uuid5(NAMESPACE_URL, json.dumps(['faq-create', account.id, str(data.requestId)])))
     digest = hashlib.sha256(json.dumps(values, ensure_ascii=True, sort_keys=True).encode()).hexdigest()
     def existing():
-        item = db.scalar(select(Knowledge).where(Knowledge.creation_key == creation_key))
+        item = db.scalar(select(Knowledge).where(Knowledge.creation_key == creation_key).with_for_update())
         if item and (item.creation_hash != digest or item.deleted_at_ms is not None):
             raise HTTPException(409, '请求编号已用于其他或已删除的 FAQ')
         return item
@@ -107,6 +100,8 @@ def create(data: CreateFaq, account: AdminAccount = Depends(can_edit), db: Sessi
     db.add(item)
     try:
         db.flush()
+        from .faq_versions import snapshot
+        snapshot(db,item)
         db.add(FaqChangeEvent(faq_id=item.id, actor_id=account.id, action='CREATE', revision=1, created_at_ms=now_ms()))
         db.commit()
     except IntegrityError:
@@ -121,6 +116,9 @@ def create(data: CreateFaq, account: AdminAccount = Depends(can_edit), db: Sessi
 @router.put('/{faq_id}')
 def edit(faq_id: int, data: UpdateFaq, account: AdminAccount = Depends(can_edit), db: Session = Depends(get_db)):
     account = lock_editing_account(db, account)
+    from .faq_versions import snapshot
+    old=db.scalar(select(Knowledge).where(Knowledge.id==faq_id).with_for_update().execution_options(populate_existing=True))
+    if old and old.deleted_at_ms is None: snapshot(db,old)
     values = normalize(data)
     changed = db.execute(update(Knowledge).where(Knowledge.id == faq_id, Knowledge.revision == data.revision,
         Knowledge.deleted_at_ms.is_(None)).values(**values, revision=Knowledge.revision + 1, updated_at_ms=now_ms()),
@@ -133,6 +131,7 @@ def edit(faq_id: int, data: UpdateFaq, account: AdminAccount = Depends(can_edit)
         raise HTTPException(409, 'FAQ 已被修改，请刷新后重新编辑')
     db.add(FaqChangeEvent(faq_id=faq_id, actor_id=account.id, action='UPDATE',
                           revision=data.revision + 1, created_at_ms=now_ms()))
+    snapshot(db,db.scalar(select(Knowledge).where(Knowledge.id==faq_id).with_for_update().execution_options(populate_existing=True)))
     db.commit()
     return result(view(db.get(Knowledge, faq_id)))
 
@@ -141,6 +140,9 @@ def edit(faq_id: int, data: UpdateFaq, account: AdminAccount = Depends(can_edit)
 def remove(faq_id: int, revision: int = Query(ge=1), account: AdminAccount = Depends(can_edit),
            db: Session = Depends(get_db)):
     account = lock_editing_account(db, account)
+    from .faq_versions import snapshot
+    old=db.scalar(select(Knowledge).where(Knowledge.id==faq_id).with_for_update().execution_options(populate_existing=True))
+    if old and old.deleted_at_ms is None: snapshot(db,old)
     changed = db.execute(update(Knowledge).where(Knowledge.id == faq_id, Knowledge.revision == revision,
         Knowledge.deleted_at_ms.is_(None)).values(deleted_at_ms=now_ms(), enabled=False,
                                                    revision=Knowledge.revision + 1, updated_at_ms=now_ms()),

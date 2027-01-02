@@ -191,8 +191,36 @@ class Message(Base):
     sender_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
     content: Mapped[str] = mapped_column(Text)
     answer_evidence_json: Mapped[str | None] = mapped_column(Text().with_variant(LONGTEXT,'mysql'),nullable=True)
+    reply_to_message_id: Mapped[str | None] = mapped_column(String(40),nullable=True,index=True,unique=True)
     client_msg_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
     created_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class AgentTurnObservation(Base):
+    __tablename__ = 'agent_turn_observations'
+    message_id: Mapped[str] = mapped_column(String(40),primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(40),index=True)
+    user_id: Mapped[str] = mapped_column(String(40))
+    agent_id: Mapped[int | None] = mapped_column(Integer,nullable=True)
+    agent_revision: Mapped[int | None] = mapped_column(Integer,nullable=True)
+    model_name: Mapped[str] = mapped_column(String(128))
+    prompt_fingerprint: Mapped[str | None] = mapped_column(String(16),nullable=True)
+    status: Mapped[str] = mapped_column(String(20))
+    tool_capture_status: Mapped[str] = mapped_column(String(20))
+    knowledge_capture_status: Mapped[str] = mapped_column(String(20))
+    started_at_ms: Mapped[int] = mapped_column(BigInteger)
+    finished_at_ms: Mapped[int | None] = mapped_column(BigInteger,nullable=True)
+
+
+class ToolExecutionObservation(Base):
+    __tablename__ = 'tool_execution_observations'
+    id: Mapped[str] = mapped_column(String(40),primary_key=True)
+    message_id: Mapped[str] = mapped_column(ForeignKey('agent_turn_observations.message_id'),index=True)
+    tool_name: Mapped[str] = mapped_column(String(128))
+    tool_kind: Mapped[str] = mapped_column(String(20))
+    status: Mapped[str] = mapped_column(String(20))
+    started_at_ms: Mapped[int] = mapped_column(BigInteger)
+    finished_at_ms: Mapped[int | None] = mapped_column(BigInteger,nullable=True)
 
 
 class ModelCallObservation(Base):
@@ -285,6 +313,18 @@ class Knowledge(Base):
     deleted_at_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     creation_key: Mapped[str | None] = mapped_column(String(36), unique=True, index=True, nullable=True)
     creation_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class FaqRevision(Base):
+    __tablename__ = 'faq_revisions'
+    __table_args__ = (UniqueConstraint('faq_id','revision'),)
+    id: Mapped[int] = mapped_column(Integer,primary_key=True,autoincrement=True)
+    faq_id: Mapped[int] = mapped_column(ForeignKey('knowledge_faq.id'),index=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    question: Mapped[str] = mapped_column(String(300))
+    answer: Mapped[str] = mapped_column(Text)
+    source: Mapped[str | None] = mapped_column(String(255),nullable=True)
+    content_hash: Mapped[str] = mapped_column(String(64))
 
 
 class FaqChangeEvent(Base):
@@ -440,8 +480,9 @@ class KnowledgeVectorChunk(Base):
 class KnowledgeRetrievalObservation(Base):
     __tablename__ = 'knowledge_retrieval_observations'
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    agent_id: Mapped[int] = mapped_column(Integer, index=True)
-    agent_revision: Mapped[int] = mapped_column(Integer)
+    agent_id: Mapped[int | None] = mapped_column(Integer, index=True,nullable=True)
+    agent_revision: Mapped[int | None] = mapped_column(Integer,nullable=True)
+    retrieval_kind: Mapped[str] = mapped_column(String(20),default='MANAGED',server_default='MANAGED')
     user_id: Mapped[str] = mapped_column(String(40))
     session_id: Mapped[str] = mapped_column(String(40))
     message_id: Mapped[str] = mapped_column(String(40), index=True)

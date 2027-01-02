@@ -74,6 +74,14 @@ export interface AiAuditDetail {
   }>
   csat: { score: number | null; comment: string | null; invitedAt: string; submittedAt: string | null } | null
   captureWarnings: string[]
+  turnCapture?: { messageId: string; status: string; agentId: number | null; agentRevision: number | null;
+    promptFingerprint: string | null; toolCaptureStatus: string; knowledgeCaptureStatus: string } | null
+  answerAssociation?: { status: string; messageId: string | null }
+  toolsTotal?: number
+  toolsTruncated?: boolean
+  tools?: Array<{ id: string; name: string; kind: string; status: string; startedAt: string; durationMs: number | null }>
+  knowledge?: Array<{ id: string; kind: string; status: string; hitCount: number; targetCount: number;
+    errorCode: string | null; durationMs: number }>
 }
 
 /** 分页查询客服调用审计。 */

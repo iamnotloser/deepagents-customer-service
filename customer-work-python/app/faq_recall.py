@@ -85,7 +85,7 @@ def published_knowledge_ranking(db, terms: list[str]) -> list[tuple]:
         .where(ManagedKnowledgeProjectionDocument.id.in_(approved)))]
 
 
-def recall(query: str, *, include_published: bool = True) -> dict:
+def recall(query: str, *, include_published: bool = True, with_references: bool = False) -> dict:
     """按关键词查询本地演示 FAQ；仅返回相关条目和已记录来源，不推测缺失事实。"""
     query = query.strip()
     try:
@@ -101,6 +101,9 @@ def recall(query: str, *, include_published: bool = True) -> dict:
         return {'hits': [], 'note': '没有足够的检索词，请补充问题。'}
     try:
         with SessionLocal() as db:
+            if with_references:
+                from .faq_versions import lock_runtime
+                lock_runtime(db)
             keyword = func.lower(func.coalesce(Knowledge.keywords, ''))
             title = func.lower(Knowledge.question)
             content = func.lower(Knowledge.answer)
@@ -109,26 +112,42 @@ def recall(query: str, *, include_published: bool = True) -> dict:
             matched = sum((case((or_(present(keyword, term), present(title, term), present(content, term)), 1),
                                 else_=0) for term in terms))
             keyword_matched = sum((case((present(keyword, term), 1), else_=0) for term in terms))
-            candidates = db.execute(select(Knowledge, matched.label('matched'))
+            statement=(select(Knowledge, matched.label('matched'))
                 .where(Knowledge.enabled.is_(True), Knowledge.deleted_at_ms.is_(None), matched > 0)
-                .order_by(keyword_matched.desc(), matched.desc(), Knowledge.id).limit(100)).all()
+                .order_by(keyword_matched.desc(), matched.desc(), Knowledge.id).limit(100))
+            candidates=db.execute(statement.with_for_update().execution_options(populate_existing=True) if with_references else statement).all()
             ranked = []
             for item, count in candidates:
                 keys = {key for key in SEPARATORS.split((item.keywords or '').lower()) if len(key) >= 2}
                 hits = sum(key in query.lower() for key in keys)
                 if hits or count * 2 >= len(terms):
-                    ranked.append((hits, count, 0, item.id,
-                                   {'question': item.question, 'answer': item.answer, 'source': item.source}))
+                    value={'question':item.question,'answer':item.answer,'source':item.source}
+                    if with_references:
+                        from .faq_versions import snapshot
+                        version=snapshot(db,item)
+                        value.update(knowledgeBase='本地 FAQ',documentId=f'faq-{item.id}',chunkId=f'faq-revision-{version.id}',score=count/len(terms),
+                            reference={'kind':'FAQ','faqId':item.id,'faqVersionId':version.id,'faqRevision':version.revision,'contentHash':version.content_hash})
+                    ranked.append((hits,count,0,item.id,value))
             published = published_knowledge_ranking(db, terms) if include_published else []
             for item, count in published:
                 if count * 2 >= len(terms):
-                    ranked.append((0, count, 1, item.id, {'question': item.title,
+                    value={'question': item.title,
                                                           'answer': item.content[:4000],
-                                                          'source': item.source_name}))
+                                                          'source': item.source_name}
+                    if with_references:
+                        from .managed_knowledge import digest
+                        projection=db.get(ManagedKnowledgeProjection,item.projection_id)
+                        revision=db.get(ManagedKnowledgeRevision,item.revision_id)
+                        base=db.get(ManagedKnowledgeBase,projection.base_id)
+                        if digest(item.content)!=revision.content_hash: raise ValueError('invalid projection content')
+                        value.update(knowledgeBase=base.name,documentId=item.external_id,chunkId=f'revision-{revision.id}',score=count/len(terms),
+                            reference={'baseId':base.id,'versionId':projection.version_id,'documentId':revision.document_id,'revisionId':revision.id})
+                    ranked.append((0,count,1,item.id,value))
             ranked.sort(key=lambda row: (-row[0], -row[1], row[2], row[3]))
+            if with_references: db.commit()
             return {'hits': [hit for *_, hit in ranked[:5]],
                     'note': '仅为本地演示 FAQ 与已发布知识库的字面匹配；未记录来源的条目来源未知。'}
-    except SQLAlchemyError:
+    except (SQLAlchemyError,ValueError):
         return {'error': '知识库检索暂时不可用，请稍后重试'}
 
 

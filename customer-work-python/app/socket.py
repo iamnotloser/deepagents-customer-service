@@ -228,7 +228,8 @@ async def user_socket(ws: WebSocket):
                     elif checked_reply is not None:
                         reply = checked_reply
                     bot = Message(message_id=new_id('MSG'), session_id=session_id, ticket_id=ticket_id,
-                                  sender_type='BOT', sender_id=None, content=reply,answer_evidence_json=evidence_json, created_at_ms=now_ms())
+                                  sender_type='BOT', sender_id=None, content=reply,answer_evidence_json=evidence_json,
+                                  reply_to_message_id=saved.message_id, created_at_ms=now_ms())
                     db.add(bot)
                     db.commit()
                     saved_bot = message_view(bot)

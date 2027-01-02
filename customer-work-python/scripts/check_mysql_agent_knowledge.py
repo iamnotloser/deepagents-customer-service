@@ -207,8 +207,51 @@ try:
         assert client.get(path+'/0',headers=user_headers).json()['content'] is None
         guarded=subprocess.run([sys.executable,'-m','alembic','downgrade','f4b8d2a6c931'],cwd=project,env=os.environ,capture_output=True,text=True)
         assert guarded.returncode!=0 and 'Detach all vector knowledge bindings' in guarded.stderr,'bound index downgrade was not guarded'
+        migrate('upgrade','head') # A guarded multi-revision MySQL downgrade may already have applied newer steps.
         before=ok(client.put(f'/api/aiconfig/agent/{identity}',headers=headers,json={**data,'revision':3,'knowledgeBaseIds':[]}))
         vectors.settings,vectors.embed=old_settings,old_embed
+        faq_payload={'requestId':str(uuid4()),'question':'物流查询','answer':'FAQ mysql V1','keywords':'物流','enabled':True}
+        faq=ok(client.post('/api/ops/local-faq',headers=headers,json=faq_payload))
+        from langchain_core.language_models.chat_models import BaseChatModel
+        from langchain_core.messages import AIMessage,ToolMessage
+        from langchain_core.outputs import ChatGeneration,ChatResult
+        class LocalFaqModel(BaseChatModel):
+            @property
+            def _llm_type(self): return 'isolated-mysql-faq'
+            def bind_tools(self,tools,**kwargs): return self
+            def get_num_tokens(self,text): return len(text)//3+1
+            def get_num_tokens_from_messages(self,messages,tools=None): return sum(self.get_num_tokens(str(item.content)) for item in messages)
+            def _generate(self,messages,stop=None,run_manager=None,**kwargs):
+                value=AIMessage(content='FAQ mysql answer [1]') if any(isinstance(item,ToolMessage) for item in messages) else AIMessage(
+                    content='',tool_calls=[{'name':'search_faq','args':{'query':'物流查询'},'id':'faq-call','type':'tool_call'}])
+                return ChatResult(generations=[ChatGeneration(message=value)])
+        old_model,old_destination=agent.ChatOpenAI,agent.check_destination
+        agent.ChatOpenAI=lambda **_kwargs:LocalFaqModel()
+        agent.check_destination=lambda *_args:None
+        try:
+            with client.websocket_connect('/ws/user?token='+token) as ws:
+                ws.send_json({'type':'chat','data':{'sessionId':'mysql-knowledge-session','content':'物流查询','clientMsgId':str(uuid4())}})
+                assert ws.receive_json()['type']=='chat_accepted'
+                completed=ws.receive_json(); assert completed['type']=='chat_done' and completed['data']['citations'][0]['documentId']==f"faq-{faq['id']}"
+        finally: agent.ChatOpenAI,agent.check_destination=old_model,old_destination
+        faq_bot_id=completed['data']['messageId']
+        faq_path=f'/api/customer/user/sessions/mysql-knowledge-session/messages/{faq_bot_id}/sources/0'
+        assert client.get(faq_path,headers=user_headers).json()['content']=='FAQ mysql V1'
+        ok(client.put(f"/api/ops/local-faq/{faq['id']}",headers=other,json={**faq_payload,'revision':1,'answer':'FAQ mysql V2'}))
+        assert client.get(faq_path,headers=user_headers).json()['content']=='FAQ mysql V1'
+        with application_engine.connect() as conn:
+            question_id=conn.execute(text('SELECT reply_to_message_id FROM messages WHERE message_id=:id'),{'id':faq_bot_id}).scalar()
+            assert conn.execute(text('SELECT tool_capture_status FROM agent_turn_observations WHERE message_id=:id'),{'id':question_id}).scalar()=='COMPLETE'
+            assert conn.execute(text('SELECT status FROM tool_execution_observations WHERE message_id=:id'),{'id':question_id}).scalar()=='SUCCEEDED'
+            call_id=conn.execute(text('SELECT id FROM model_call_observations WHERE message_id=:id LIMIT 1'),{'id':question_id}).scalar()
+        evidence=ok(client.get('/api/system/ai-audit/'+call_id,headers=headers))
+        assert evidence['answerAssociation']=={'status':'RECORDED','messageId':faq_bot_id} and evidence['knowledge'][0]['kind']=='FAQ'
+        guarded=subprocess.run([sys.executable,'-m','alembic','downgrade','h6d0f4c8e153'],cwd=project,env=os.environ,capture_output=True,text=True)
+        assert guarded.returncode!=0 and 'Archive FAQ answer evidence' in guarded.stderr,'referenced FAQ history downgrade not guarded'
+        with application_engine.begin() as conn:
+            archived=conn.execute(text('SELECT answer_evidence_json FROM messages WHERE message_id=:id'),{'id':faq_bot_id}).scalar()
+            assert 'faqVersionId' in archived
+            conn.execute(text('UPDATE messages SET answer_evidence_json=NULL WHERE message_id=:id'),{'id':faq_bot_id})
     application_engine.dispose()
     migrate('downgrade','e3a6c9f2b710')
     with root.connect() as conn:
@@ -223,7 +266,7 @@ try:
         after = ok(client.get(f'/api/aiconfig/agent/{identity}',headers=headers))
         assert after['knowledgeBaseIds']==[] and after['revision']==before['revision']
         assert client.get(path,headers=user_headers).json()==[],'downgraded source metadata was fabricated'
-    print('MySQL PASS: knowledge/vector binding, build concurrency, unlocked provider I/O, atomic reply evidence, historical preview, exact message identity, current visibility after snapshot and guarded migrations.',flush=True)
+    print('MySQL PASS: knowledge/vector binding, concurrent build, atomic reply evidence, immutable FAQ preview, framework tool audit, exact reply association, current visibility and guarded migrations.',flush=True)
 except Exception as error:
     print('MySQL knowledge check failed: '+type(error).__name__+(': '+str(error) if isinstance(error,AssertionError) else '; details withheld'),flush=True)
     frames=[frame for frame in traceback.extract_tb(error.__traceback__) if Path(frame.filename).name==Path(__file__).name]

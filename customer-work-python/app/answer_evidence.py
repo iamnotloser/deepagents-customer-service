@@ -9,7 +9,7 @@ from sqlalchemy.orm import aliased
 
 from .managed_knowledge import digest
 from .models import (KnowledgeVectorChunk, KnowledgeVectorIndex, ManagedKnowledgeBase, ManagedKnowledgeDocument,
-    ManagedKnowledgeRevision, ManagedKnowledgeSource, ManagedKnowledgeVersion, ManagedKnowledgeVersionDocument, RuntimeSelection)
+    ManagedKnowledgeRevision, ManagedKnowledgeSource, ManagedKnowledgeVersion, ManagedKnowledgeVersionDocument, RuntimeSelection,Knowledge,FaqRevision)
 
 
 class StrictModel(BaseModel):
@@ -37,13 +37,21 @@ class Reference(StrictModel):
         return self
 
 
+class FaqReference(StrictModel):
+    kind: Literal['FAQ']
+    faqId: int = Field(gt=0)
+    faqVersionId: int = Field(gt=0)
+    faqRevision: int = Field(gt=0)
+    contentHash: str = Field(pattern=r'^[0-9a-f]{64}$')
+
+
 class Source(StrictModel):
     number: int = Field(ge=1,le=40)
     knowledgeBaseName: str = Field(max_length=128)
     documentId: str = Field(max_length=512)
     chunkId: str = Field(max_length=80)
     score: float | None = Field(default=None,ge=-1,le=1)
-    documentReference: Reference
+    documentReference: Reference | FaqReference
 
     def citation(self):
         return Citation(knowledgeBase=self.knowledgeBaseName,documentId=self.documentId,chunkId=self.chunkId,score=self.score)
@@ -100,6 +108,21 @@ def read_source(db,source,index,*,include_content=False):
     """Public customer previews follow the Java public-source contract, independently of old bindings."""
     from .knowledge_runtime import allowed
     reference=source.documentReference
+    if isinstance(reference,FaqReference):
+        from .faq_versions import fingerprint
+        faq=db.scalar(select(Knowledge).where(Knowledge.id==reference.faqId).with_for_update().execution_options(populate_existing=True))
+        if not faq or not faq.enabled or faq.deleted_at_ms is not None: return unavailable(index,content=include_content)
+        version=db.execute(select(FaqRevision.question,FaqRevision.revision,FaqRevision.source,FaqRevision.content_hash)
+            .where(FaqRevision.id==reference.faqVersionId,FaqRevision.faq_id==reference.faqId).with_for_update()).first()
+        if not version or version.revision!=reference.faqRevision or version.content_hash!=reference.contentHash:
+            return unavailable(index,content=include_content)
+        output={'sourceIndex':index,'status':'AVAILABLE','title':version.question,'knowledgeBase':'本地 FAQ',
+            'versionNo':version.revision,'sourceVersion':version.source}
+        if include_content:
+            answer=db.scalar(select(FaqRevision.answer).where(FaqRevision.id==reference.faqVersionId).with_for_update())
+            if answer is None or fingerprint(version.question,answer,version.source)!=version.content_hash: raise HTTPException(503,'资料来源存储暂时不可用')
+            output['content']=answer
+        return output
     frozen=ManagedKnowledgeRevision
     current=aliased(ManagedKnowledgeRevision)
     row=db.execute(select(ManagedKnowledgeBase.status.label('base_status'),ManagedKnowledgeBase.name,
