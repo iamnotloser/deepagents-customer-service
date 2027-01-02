@@ -98,6 +98,25 @@ class AgentDraft(Base):
     deleted_at_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
 
+
+class AgentDraftTrial(Base):
+    __tablename__ = 'agent_draft_trials'
+    owner_id: Mapped[str] = mapped_column(ForeignKey('admin_accounts.id'),primary_key=True)
+    draft_id: Mapped[str] = mapped_column(ForeignKey('agent_drafts.id'),primary_key=True)
+    id: Mapped[str] = mapped_column(String(36),primary_key=True)
+    draft_version: Mapped[int] = mapped_column(Integer)
+    input: Mapped[str] = mapped_column(String(4000))
+    request_fingerprint: Mapped[str] = mapped_column(String(64))
+    configuration_fingerprint: Mapped[str] = mapped_column(String(64))
+    snapshot_json: Mapped[str] = mapped_column(Text().with_variant(LONGTEXT(),'mysql'))
+    phase: Mapped[str] = mapped_column(String(20))
+    error_code: Mapped[str | None] = mapped_column(String(40),nullable=True)
+    accepted_at_ms: Mapped[int] = mapped_column(BigInteger)
+    deadline_at_ms: Mapped[int] = mapped_column(BigInteger)
+    finished_at_ms: Mapped[int | None] = mapped_column(BigInteger,nullable=True)
+    result_json: Mapped[str | None] = mapped_column(Text().with_variant(LONGTEXT(),'mysql'),nullable=True)
+
+
 class AgentPublication(Base):
     __tablename__ = 'agent_publications'
     __table_args__ = (UniqueConstraint('draft_id', 'draft_version', name='uq_agent_draft_publication'),)

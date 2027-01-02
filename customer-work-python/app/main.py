@@ -13,7 +13,7 @@ from . import admin_runtime, admin_mcp, agent_drafts, admin_system_tools, admin_
 from . import skill_runtime
 from . import system_tool_runtime
 from . import knowledge_runtime
-from . import knowledge_vectors
+from . import knowledge_vectors, draft_trials
 from .config import settings
 from .db import Base, engine
 
@@ -55,6 +55,7 @@ app.include_router(admin.router)
 app.include_router(admin_runtime.router)
 app.include_router(admin_mcp.router)
 app.include_router(agent_drafts.router)
+app.include_router(draft_trials.router)
 app.include_router(admin_system_tools.router)
 app.include_router(admin_skills.router)
 app.include_router(skill_runtime.router)
@@ -96,7 +97,8 @@ async def rate_limit_middleware(request: Request, call_next):
 @app.middleware('http')
 async def source_cache_control(request: Request,call_next):
     response=await call_next(request)
-    if re.fullmatch(r'/api/customer/user/sessions/[^/]+/messages/[^/]+/sources(?:/[^/]+)?',request.url.path):
+    if (re.fullmatch(r'/api/customer/user/sessions/[^/]+/messages/[^/]+/sources(?:/[^/]+)?',request.url.path)
+            or re.fullmatch(r'/api/aiconfig/agent-drafts/[^/]+/trials(?:/[^/]+)?',request.url.path)):
         response.headers['Cache-Control']='no-store'
     return response
 

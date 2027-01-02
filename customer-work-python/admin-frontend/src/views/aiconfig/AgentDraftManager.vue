@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import { request } from '@/api/request'
 import { emptyRuntimeForm, runtimeEditForm, runtimePayload, knowledgeOptionDisabled, type RuntimeItem, type SkillOption, type SystemToolOption, type KnowledgeOption } from '@/api/runtimeConfig'
 import { useAuthStore } from '@/store/auth'
+import AgentDraftTrialDrawer from './components/AgentDraftTrialDrawer.vue'
 import { useAuthSubmissionScope } from '@/composables/useAuthSubmissionScope'
 
 interface Draft { id: string; agentId: number | null; baseRevision: number | null; title: string;
@@ -13,6 +14,9 @@ const props = defineProps<{ source?: RuntimeItem; openSeq: number }>()
 const emit = defineEmits<{ published: [] }>()
 const auth = useAuthStore()
 const captureIdentity = useAuthSubmissionScope()
+const trialVisible = ref(false)
+const trialDraftId = ref('')
+const trialTitle = ref('')
 const visible = ref(false)
 const busy = ref(false)
 const formRef = ref<FormInstance>()
@@ -106,6 +110,7 @@ async function loadList() {
   } catch { if (current() && epoch === listEpoch) listError.value = '草稿加载失败，请重试' }
   finally { if (current() && epoch === listEpoch) listLoading.value = false }
 }
+function showTrial(row?: Draft) { trialDraftId.value = row?.id ?? id.value; trialTitle.value = row?.title ?? form.agentName; trialVisible.value = true }
 function showList() { listVisible.value = true; drafts.value = []; void loadList() }
 async function restore(row: Draft) {
   if (listBusy.value) return
@@ -133,7 +138,7 @@ watch(() => props.openSeq, value => { if (value) begin(props.source) })
 watch(visible, value => { if (!value) { editorEpoch++; busy.value = false } })
 watch(listVisible, value => { if (!value) { listEpoch++; listBusy.value = listLoading.value = false } })
 watch([() => auth.token, () => auth.loginGeneration, () => auth.permissions.join('\0')], () => {
-  editorEpoch++; listEpoch++; visible.value = listVisible.value = busy.value = false
+  editorEpoch++; listEpoch++; visible.value = listVisible.value = trialVisible.value = busy.value = false
   Object.assign(form, emptyRuntimeForm()); drafts.value = []; models.value = []; mcps.value = []; skills.value = []
   systemTools.value = []
   knowledge.value = []
@@ -166,14 +171,15 @@ watch([() => auth.token, () => auth.loginGeneration, () => auth.permissions.join
       <el-form-item label="启用"><el-switch v-model="form.status" :active-value="1" :inactive-value="0" /></el-form-item>
     </el-form>
     <p class="hint">可保存未填写完的草稿。发布前请先保存最新修改；发布会校验正式版本及绑定资源，并固定 Skill 的当前版本，不会自动设为默认客服。若该智能体已是默认客服，将从下次提问使用新配置。</p>
-    <template #footer><el-button :disabled="busy" @click="visible = false">关闭</el-button><el-button :loading="busy" @click="save">保存草稿</el-button>
+    <template #footer><el-button :disabled="busy || dirty || !version" @click="showTrial()">受控试用</el-button><el-button :disabled="busy" @click="visible = false">关闭</el-button><el-button :loading="busy" @click="save">保存草稿</el-button>
       <el-button type="primary" :loading="busy" :disabled="!version || dirty || !!optionsError" @click="publish">发布草稿</el-button></template>
   </el-dialog>
   <el-drawer v-model="listVisible" title="我的智能体草稿" size="min(94vw, 800px)">
     <p>只显示本人未发布草稿。删除和恢复均不修改正式配置。</p><el-alert v-if="listError" type="error" :title="listError" :closable="false" /><el-button :disabled="listBusy" @click="loadList">刷新草稿</el-button>
     <el-table v-loading="listLoading" :data="drafts"><el-table-column prop="title" label="名称" /><el-table-column prop="version" label="草稿版本" width="90" /><el-table-column prop="baseRevision" label="基于正式版本" width="110" />
-      <el-table-column label="操作" width="150"><template #default="{ row }: { row: Draft }"><el-button link type="primary" :disabled="listBusy" @click="restore(row)">恢复</el-button><el-button link type="danger" :disabled="listBusy" @click="remove(row)">删除</el-button></template></el-table-column></el-table>
+      <el-table-column label="操作" width="230"><template #default="{ row }: { row: Draft }"><el-button link type="primary" :disabled="listBusy" @click="restore(row)">恢复</el-button><el-button link :disabled="listBusy" @click="showTrial(row)">受控试用</el-button><el-button link type="danger" :disabled="listBusy" @click="remove(row)">删除</el-button></template></el-table-column></el-table>
   </el-drawer>
+  <AgentDraftTrialDrawer v-model="trialVisible" :draft-id="trialDraftId" :title="trialTitle" local-runtime />
 </template>
 
 <style scoped>

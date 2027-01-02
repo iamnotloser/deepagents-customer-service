@@ -7,7 +7,7 @@ import { getAgentDraftTrial, listAgentDraftTrials, previewAgentDraftTrial, start
   type AgentDraftTrialSummary } from '@/api/agentDraftTrial'
 
 const visible = defineModel<boolean>({ required: true })
-const props = defineProps<{ draftId: string; title: string }>()
+const props = defineProps<{ draftId: string; title: string; localRuntime?: boolean }>()
 const auth = useAuthStore()
 const preview = ref<AgentDraftTrialPreview | null>(null)
 const history = ref<AgentDraftTrialSummary[]>([])
@@ -35,8 +35,9 @@ const errors: Record<string, string> = {
 }
 const PRE_ACCEPTANCE_REJECTIONS = new Set([20001, 30001, 30002, 30003, 30016])
 function rejectedBeforeAcceptance(cause: unknown) {
-  const failure = cause as { code?: number; response?: { data?: { code?: number } } } | null
+  const failure = cause as { code?: number; status?: number; response?: { status?: number; data?: { code?: number } } } | null
   return PRE_ACCEPTANCE_REJECTIONS.has(failure?.code ?? failure?.response?.data?.code ?? -1)
+    || [400, 401, 403, 409, 422].includes(failure?.response?.status ?? failure?.status ?? -1)
 }
 const unresolved = computed(() => !!trialId.value && (!receipt.value || receipt.value.phase === 'RUNNING'))
 const canStart = computed(() => !!preview.value && !!input.value.trim() && !loading.value
@@ -187,7 +188,7 @@ onBeforeUnmount(() => { generation += 1; stopWaiting(); requests.abort() })
         <div class="trial-answer">{{ receipt.result.answer }}</div>
         <p v-if="receipt.result.answerTruncated" class="trial-note">回答超过保存上限，当前显示已保存的部分。</p>
         <p class="trial-note">耗时 {{ (receipt.result.durationMs / 1000).toFixed(1) }} 秒 · 请求工具：{{ receipt.result.attemptedTools.join('、') || '未请求' }}</p>
-        <p class="trial-note">回答完成不等于通过发布评测。正式发布仍需核对对应版本的后端门禁与实例确认。</p>
+        <p class="trial-note">回答完成不等于通过发布评测。{{ localRuntime ? '当前仅完成本地事务发布，评测门禁与实例确认尚未接入。' : '正式发布仍需核对对应版本的后端门禁与实例确认。' }}</p>
       </template>
     </section>
     <section class="trial-history" aria-label="最近试用">

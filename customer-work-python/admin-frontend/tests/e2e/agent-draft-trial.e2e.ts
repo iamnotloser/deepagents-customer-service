@@ -12,7 +12,7 @@ const preview: AgentDraftTrialPreview = { draftVersion: 3, configurationFingerpr
   skills: [{ id: 2, versionId: 4, name: '售后处理', contentHash: 'skill-v4' }], knowledgeBases: [],
   restrictions: ['MCP 工具不执行，本次不能验证外部工具行为', 'Skill 只读取冻结说明和文本附件，不执行脚本'] }
 
-async function server(page: Page, mode: 'success' | 'drop' | 'reject-once' | 'hold' = 'success') {
+async function server(page: Page, mode: 'success' | 'drop' | 'reject-once' | 'reject-http-once' | 'hold' = 'success') {
   const records = new Map<string, AgentDraftTrialReceipt>()
   const puts: { id: string; data: { expectedDraftVersion: number; input: string } }[] = []
   let release!: () => void
@@ -36,6 +36,7 @@ async function server(page: Page, mode: 'success' | 'drop' | 'reject-once' | 'ho
         const data = request.postDataJSON()
         puts.push({ id, data })
         expect(data.expectedDraftVersion).toBe(3)
+        if (mode === 'reject-http-once' && puts.length === 1) return route.fulfill({ status: 409, json: { message: '草稿已修改，试用未受理' } })
         if (mode === 'reject-once' && puts.length === 1) return route.fulfill({ json: { code: 30001, message: '模型已停用，试用未受理' } })
         records.set(id, receipt(id, data.input, mode === 'hold' ? 'RUNNING' : 'SUCCEEDED'))
         if (mode === 'drop') return route.abort('failed')
@@ -99,6 +100,21 @@ test('明确未受理的配置失败保留问题，重新核对后允许发起�
   await expect(page.getByText('回答已完成', { exact: true })).toBeVisible()
   expect(api.puts).toHaveLength(2)
   expect(api.records.size).toBe(1)
+})
+
+test('Python HTTP 版本冲突保留问题，重新预检后允许新试用', async ({ page, adminHarness }) => {
+  const api = await server(page, 'reject-http-once')
+  await page.goto('/aiconfig/agent'); await open(page)
+  await page.getByRole('textbox', { name: '试用问题', exact: true }).fill('保留版本冲突问题')
+  await page.getByRole('button', { name: '开始试用', exact: true }).click()
+  await expect(page.getByText('草稿已修改，试用未受理', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '重新核对', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: '试用问题', exact: true })).toHaveValue('保留版本冲突问题')
+  await page.getByRole('button', { name: '开始试用', exact: true }).click()
+  await expect(page.getByText('回答已完成', { exact: true })).toBeVisible()
+  expect(api.puts).toHaveLength(2)
+  await expect.poll(() => adminHarness.consoleErrors).toEqual(['Failed to load resource: the server responded with a status of 409 (Conflict)'])
+  adminHarness.consoleErrors.splice(0, 1)
 })
 
 test('关闭再打开保留原受理标识，只核对而不重复发起', async ({ page }) => {

@@ -166,6 +166,14 @@ class LocalFaqModel(BaseChatModel):
 agent.ChatOpenAI=lambda **_kwargs:LocalFaqModel()
 agent.check_destination=lambda *_args:None
 
+from app import draft_trial_runner
+class LocalDraftTrialModel(LocalFaqModel):
+    def _generate(self,messages,stop=None,run_manager=None,**kwargs):
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content='草稿独立试用完成，正式配置未改变。'))])
+draft_trial_runner.ChatOpenAI=lambda **_kwargs:LocalDraftTrialModel()
+draft_trial_runner.prepare_model=lambda *_args:('isolated-trial','https://isolated.invalid/v1','synthetic-test-key')
+
+
 @app.post('/__test/native-faq')
 async def native_faq(request: Request):
     token=request.headers.get('authorization','').removeprefix('Bearer ').strip()

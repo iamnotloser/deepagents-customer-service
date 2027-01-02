@@ -152,6 +152,49 @@ def record(runtime,user_id,session_id,message_id,status,count,targets,started,er
         return False
 
 
+def retrieve_bindings(db,bindings,query,row_access):
+    """Pure bounded retrieval over immutable versions, with caller-specific live authorization."""
+    from .faq_recall import key_terms
+    terms=key_terms(query); hits=[]; targets=0
+    for binding in bindings:
+        base=db.get(ManagedKnowledgeBase,binding['id'])
+        if not base or base.status!=1: continue
+        version=db.get(ManagedKnowledgeVersion,binding['versionId'])
+        if not version or version.base_id!=base.id or version.snapshot_hash!=binding['snapshotHash']:
+            raise HTTPException(409,'固定知识版本已失效')
+        rows=metadata_rows(db,version.id)
+        check_manifest(version,rows)
+        targets+=1
+        authorized={row['revision_id']:row for row in rows if row_access(row)}
+        if binding.get('retrievalMode')=='VECTOR':
+            from .knowledge_vectors import search as vector_search
+            hits.extend(vector_search(db,binding,authorized,query))
+            continue
+        identities=list(authorized)
+        # Content is read/scored only after both frozen and live ACLs authorize its ID.
+        if not terms or len(terms)>32: continue
+        from sqlalchemy import case,or_
+        title=func.lower(ManagedKnowledgeRevision.title); content=func.lower(ManagedKnowledgeRevision.content)
+        score=sum(case((or_(func.instr(title,term)>0,func.instr(content,term)>0),1),else_=0) for term in terms)
+        for offset in range(0,len(identities),400):
+            candidates=db.execute(select(ManagedKnowledgeRevision,score.label('matched'))
+                .where(ManagedKnowledgeRevision.id.in_(identities[offset:offset+400]),score*2>=len(terms))
+                .order_by(score.desc(),ManagedKnowledgeRevision.id).limit(5)).all()
+            for revision,matched in candidates:
+                if revision.content is None or digest(revision.content)!=revision.content_hash:
+                    raise HTTPException(409,'知识正文内容校验失败')
+                row=authorized[revision.id]
+                reference={'baseId':base.id,'versionId':version.id,'documentId':row['document_id'],'revisionId':revision.id}
+                hits.append({'question':revision.title,'answer':revision.content[:4000],'source':row['source_name'],
+                    'knowledgeBase':binding['name'],'versionNo':version.version_no,'reference':reference,'_score':matched/len(terms),
+                    'documentId':row['external_id'],'chunkId':f'revision-{revision.id}','score':matched/len(terms)})
+    hits.sort(key=lambda hit:(-hit['_score'],hit['reference']['baseId'],hit['reference'].get('chunkId',hit['reference']['revisionId'])))
+    hits=hits[:5]
+    for hit in hits:
+        hit.pop('_score',None)
+    return hits,targets
+
+
 class KnowledgeContext:
     def __init__(self,runtime,user_id,session_id,message_id,token):
         self.runtime,self.user_id,self.session_id,self.message_id,self.token=runtime,user_id,session_id,message_id,token
@@ -195,42 +238,7 @@ class KnowledgeContext:
                 terms=key_terms(query)
                 if (not terms or len(terms)>32) and not any(b.get('retrievalMode')=='VECTOR' for b in self.runtime.knowledge_bindings):
                     status,error='SKIPPED','INVALID_QUERY'; return []
-                for binding in self.runtime.knowledge_bindings:
-                    base=db.get(ManagedKnowledgeBase,binding['id'])
-                    if not base or base.status!=1: continue
-                    version=db.get(ManagedKnowledgeVersion,binding['versionId'])
-                    if not version or version.base_id!=base.id or version.snapshot_hash!=binding['snapshotHash']:
-                        raise HTTPException(409,'固定知识版本已失效')
-                    rows=metadata_rows(db,version.id)
-                    check_manifest(version,rows)
-                    targets+=1
-                    authorized={row['revision_id']:row for row in rows if row_allowed(row,self.user_id)}
-                    if binding.get('retrievalMode')=='VECTOR':
-                        from .knowledge_vectors import search as vector_search
-                        hits.extend(vector_search(db,binding,authorized,query))
-                        continue
-                    identities=list(authorized)
-                    # Content is read/scored only after both frozen and live ACLs authorize its ID.
-                    if not terms or len(terms)>32: continue
-                    from sqlalchemy import case,or_
-                    title=func.lower(ManagedKnowledgeRevision.title); content=func.lower(ManagedKnowledgeRevision.content)
-                    score=sum(case((or_(func.instr(title,term)>0,func.instr(content,term)>0),1),else_=0) for term in terms)
-                    for offset in range(0,len(identities),400):
-                        candidates=db.execute(select(ManagedKnowledgeRevision,score.label('matched'))
-                            .where(ManagedKnowledgeRevision.id.in_(identities[offset:offset+400]),score*2>=len(terms))
-                            .order_by(score.desc(),ManagedKnowledgeRevision.id).limit(5)).all()
-                        for revision,matched in candidates:
-                            if revision.content is None or digest(revision.content)!=revision.content_hash:
-                                raise HTTPException(409,'知识正文内容校验失败')
-                            row=authorized[revision.id]
-                            reference={'baseId':base.id,'versionId':version.id,'documentId':row['document_id'],'revisionId':revision.id}
-                            hits.append({'question':revision.title,'answer':revision.content[:4000],'source':row['source_name'],
-                                'knowledgeBase':binding['name'],'versionNo':version.version_no,'reference':reference,'_score':matched/len(terms),
-                                'documentId':row['external_id'],'chunkId':f'revision-{revision.id}','score':matched/len(terms)})
-                hits.sort(key=lambda hit:(-hit['_score'],hit['reference']['baseId'],hit['reference'].get('chunkId',hit['reference']['revisionId'])))
-                hits=hits[:5]
-                for hit in hits:
-                    hit.pop('_score',None)
+                hits,targets=retrieve_bindings(db,self.runtime.knowledge_bindings,query,lambda row:row_allowed(row,self.user_id))
                 self.retain(hits)
                 status,error=('HIT' if hits else 'MISS' if targets else 'SKIPPED'),None
             self.validate()
