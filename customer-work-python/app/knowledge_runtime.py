@@ -78,6 +78,7 @@ def check_manifest(version, rows):
 
 
 def capture_bindings(db, identities):
+    from .knowledge_vectors import binding_index
     if len(identities)>MAX_BASES or len(set(identities))!=len(identities) or any(identity<1 for identity in identities):
         raise HTTPException(400,'知识库绑定最多 8 个，编号不能重复或无效')
     bindings=[]
@@ -97,7 +98,7 @@ def capture_bindings(db, identities):
         if total>MAX_DOCUMENTS:
             raise HTTPException(400,'绑定知识库版本合计最多 10000 篇文档')
         bindings.append({'id':base.id,'name':base.name,'versionId':version.id,'versionNo':version.version_no,
-            'snapshotHash':version.snapshot_hash,'documentCount':version.document_count})
+            'snapshotHash':version.snapshot_hash,'documentCount':version.document_count,**binding_index(db,version.id)})
     return json.dumps(bindings,ensure_ascii=False,separators=(',',':'))
 
 
@@ -105,7 +106,7 @@ def replace_bindings(db, agent):
     with db.no_autoflush:
         db.execute(delete(AgentKnowledgeBinding).where(AgentKnowledgeBinding.agent_id==agent.id))
         for binding in json.loads(agent.knowledge_bindings_json):
-            db.add(AgentKnowledgeBinding(agent_id=agent.id,base_id=binding['id'],version_id=binding['versionId']))
+            db.add(AgentKnowledgeBinding(agent_id=agent.id,base_id=binding['id'],version_id=binding['versionId'],index_id=binding.get('indexId')))
 
 
 def remove_bindings(db, identity):
@@ -166,7 +167,7 @@ class KnowledgeContext:
                 if not isinstance(query,str) or len(query)>1000 or not query.strip():
                     status,error='SKIPPED','INVALID_QUERY'; return []
                 terms=key_terms(query)
-                if not terms or len(terms)>32:
+                if (not terms or len(terms)>32) and not any(b.get('retrievalMode')=='VECTOR' for b in self.runtime.knowledge_bindings):
                     status,error='SKIPPED','INVALID_QUERY'; return []
                 for binding in self.runtime.knowledge_bindings:
                     base=db.get(ManagedKnowledgeBase,binding['id'])
@@ -178,8 +179,13 @@ class KnowledgeContext:
                     check_manifest(version,rows)
                     targets+=1
                     authorized={row['revision_id']:row for row in rows if row_allowed(row,self.user_id)}
+                    if binding.get('retrievalMode')=='VECTOR':
+                        from .knowledge_vectors import search as vector_search
+                        hits.extend(vector_search(db,binding,authorized,query))
+                        continue
                     identities=list(authorized)
                     # Content is read/scored only after both frozen and live ACLs authorize its ID.
+                    if not terms or len(terms)>32: continue
                     from sqlalchemy import case,or_
                     title=func.lower(ManagedKnowledgeRevision.title); content=func.lower(ManagedKnowledgeRevision.content)
                     score=sum(case((or_(func.instr(title,term)>0,func.instr(content,term)>0),1),else_=0) for term in terms)
@@ -193,12 +199,12 @@ class KnowledgeContext:
                             row=authorized[revision.id]
                             reference={'baseId':base.id,'versionId':version.id,'documentId':row['document_id'],'revisionId':revision.id}
                             hits.append({'question':revision.title,'answer':revision.content[:4000],'source':row['source_name'],
-                                'knowledgeBase':binding['name'],'versionNo':version.version_no,'reference':reference,'_score':matched})
-                hits.sort(key=lambda hit:(-hit['_score'],hit['reference']['baseId'],hit['reference']['revisionId']))
+                                'knowledgeBase':binding['name'],'versionNo':version.version_no,'reference':reference,'_score':matched/len(terms)})
+                hits.sort(key=lambda hit:(-hit['_score'],hit['reference']['baseId'],hit['reference'].get('chunkId',hit['reference']['revisionId'])))
                 hits=hits[:5]
                 for hit in hits:
                     hit.pop('_score',None)
-                    identity=hit['reference']['revisionId']
+                    identity=(hit['reference']['revisionId'],hit['reference'].get('chunkId'))
                     if identity not in self.evidence:
                         self.evidence[identity]={**hit['reference'],'citation':len(self.evidence)+1}
                     hit['citation']=self.evidence[identity]['citation']
@@ -255,12 +261,15 @@ class KnowledgeContext:
 
 @router.get('/knowledge-base-options')
 def options(_account=Depends(can_view),db:Session=Depends(get_db)):
+    from .knowledge_vectors import index_options
     latest=select(ManagedKnowledgeVersion.base_id,func.max(ManagedKnowledgeVersion.version_no).label('number')).group_by(ManagedKnowledgeVersion.base_id).subquery()
     rows=db.execute(select(ManagedKnowledgeBase,ManagedKnowledgeVersion).outerjoin(latest,latest.c.base_id==ManagedKnowledgeBase.id)
         .outerjoin(ManagedKnowledgeVersion,(ManagedKnowledgeVersion.base_id==ManagedKnowledgeBase.id)&(ManagedKnowledgeVersion.version_no==latest.c.number))
         .order_by(ManagedKnowledgeBase.id)).all()
+    indexes,mode=index_options(db,[version.id for _,version in rows if version])
     return result([{'id':base.id,'name':base.name,'status':base.status,'currentVersionId':version.id if version else None,
-        'versionNo':version.version_no if version else None,'documentCount':version.document_count if version else 0} for base,version in rows])
+        'versionNo':version.version_no if version else None,'documentCount':version.document_count if version else 0,
+        'retrievalMode':mode,'vectorIndex':indexes.get(version.id) if version else None} for base,version in rows])
 
 
 @router.get('/knowledge-retrievals')

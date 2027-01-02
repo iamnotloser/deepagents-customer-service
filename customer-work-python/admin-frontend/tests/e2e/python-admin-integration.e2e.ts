@@ -289,6 +289,11 @@ test('原运营后台与隔离 Python 后端完成登录、接单和回复', asy
     expect(knowledgeRecalled.hits).toEqual(expect.arrayContaining([
       expect.objectContaining({ question: '退货政策', source: '联调知识源' }),
     ]))
+    const vectorRow = page.locator('.el-table__body tr:visible').filter({ hasText: '未构建' })
+    await vectorRow.getByRole('button', { name: '构建索引', exact: true }).click()
+    await page.locator('.el-message-box').getByRole('button', { name: '确定', exact: true }).click()
+    await expect(page.getByText('向量索引构建完成，重新保存或发布智能体后才会绑定此索引')).toBeVisible()
+    await expect(page.locator('.el-table__body tr:visible').filter({ hasText: '就绪 · 1 块' })).toHaveCount(1)
     const searchBound = async () => {
       const response = await fetch(`${origin}/__test/knowledge-search`, { method: 'POST', headers: customerHeaders,
         body: JSON.stringify({ query: '签收后申请退货' }) })
@@ -307,6 +312,7 @@ test('原运营后台与隔离 Python 后端完成登录、接单和回复', asy
     await draftDialog.getByRole('button', { name: '发布草稿', exact: true }).click()
     await expect(draftDialog).not.toBeVisible()
     await expect(agentRow).toContainText('联调知识库 v1')
+    expect((await (await fetch(`${origin}/__test/runtime`)).json()).knowledgeBindings[0].retrievalMode).toBe('VECTOR')
     expect(await searchBound()).toEqual(expect.arrayContaining([
       expect.objectContaining({ answer: '签收后 7 天内可申请退货。', versionNo: 1, citation: 1 }),
     ]))

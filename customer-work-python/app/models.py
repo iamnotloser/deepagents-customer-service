@@ -402,6 +402,38 @@ class AgentKnowledgeBinding(Base):
     agent_id: Mapped[int] = mapped_column(ForeignKey('agent_definitions.id'), primary_key=True)
     base_id: Mapped[int] = mapped_column(ForeignKey('managed_knowledge_bases.id'), primary_key=True, index=True)
     version_id: Mapped[int] = mapped_column(ForeignKey('managed_knowledge_versions.id'), index=True)
+    index_id: Mapped[int | None] = mapped_column(ForeignKey('knowledge_vector_indexes.id'), nullable=True, index=True)
+
+
+class KnowledgeVectorIndex(Base):
+    __tablename__ = 'knowledge_vector_indexes'
+    __table_args__ = (UniqueConstraint('version_id', 'profile_hash'),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    version_id: Mapped[int] = mapped_column(ForeignKey('managed_knowledge_versions.id'), index=True)
+    profile_hash: Mapped[str] = mapped_column(String(64))
+    profile_json: Mapped[str] = mapped_column(Text)
+    snapshot_hash: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16))
+    run_id: Mapped[str] = mapped_column(String(36))
+    actor_id: Mapped[str] = mapped_column(String(64))
+    chunk_count: Mapped[int] = mapped_column(Integer, default=0)
+    manifest_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    started_at_ms: Mapped[int] = mapped_column(BigInteger)
+    finished_at_ms: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class KnowledgeVectorChunk(Base):
+    __tablename__ = 'knowledge_vector_chunks'
+    __table_args__ = (UniqueConstraint('index_id', 'revision_id', 'ordinal'),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    index_id: Mapped[int] = mapped_column(ForeignKey('knowledge_vector_indexes.id'), index=True)
+    revision_id: Mapped[int] = mapped_column(ForeignKey('managed_knowledge_revisions.id'), index=True)
+    ordinal: Mapped[int] = mapped_column(Integer)
+    content: Mapped[str] = mapped_column(Text)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    embedding_json: Mapped[str] = mapped_column(Text().with_variant(LONGTEXT, 'mysql'))
+    embedding_hash: Mapped[str] = mapped_column(String(64))
 
 
 class KnowledgeRetrievalObservation(Base):

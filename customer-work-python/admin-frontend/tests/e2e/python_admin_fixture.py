@@ -1,5 +1,6 @@
 """Isolated local backend for the browser integration test; never opens the user's database."""
 import os
+import asyncio
 from contextlib import asynccontextmanager
 import base64
 import json
@@ -16,6 +17,12 @@ os.environ['SYSTEM_TOOL_HTTP_ALLOWED_HOSTS'] = '127.0.0.1'
 os.environ['JWT_SECRET'] = 'isolated-browser-test-secret-at-least-32-bytes'
 os.environ['MODEL_CONFIG_ENCRYPTION_KEY'] = base64.urlsafe_b64encode(os.urandom(32)).decode()
 os.environ['AGENT_WS_URL'] = f'ws://127.0.0.1:{port}/ws/agent'
+os.environ['KNOWLEDGE_EMBEDDING_ENABLED']='true'
+os.environ['KNOWLEDGE_EMBEDDING_BASE_URL']=f'http://127.0.0.1:{port}/__test/embedding'
+os.environ['KNOWLEDGE_EMBEDDING_API_KEY']='synthetic-local-embedding-key'
+os.environ['KNOWLEDGE_EMBEDDING_MODEL']='isolated-browser-embedding'
+os.environ['KNOWLEDGE_EMBEDDING_DIMENSIONS']='3'
+os.environ['KNOWLEDGE_EMBEDDING_ALLOW_PRIVATE_NETWORK']='true'
 
 import uvicorn
 from app import admin_captcha, admin_runtime, mcp_runtime
@@ -131,6 +138,13 @@ with SessionLocal() as db:
 def test_faq_search(q: str):
     return json.loads(search_faq.invoke({'query': q}))
 
+@app.post('/__test/embedding/embeddings')
+async def test_embeddings(request: Request):
+    assert request.headers.get('authorization')=='Bearer synthetic-local-embedding-key'
+    payload=await request.json()
+    assert payload['model']=='isolated-browser-embedding' and payload['dimensions']==3
+    return {'data':[{'index':i,'embedding':[1.,0.,0.]} for i,_ in enumerate(payload['input'])]}
+
 # No real provider requests or paid traffic in the browser suite.
 admin_runtime.probe = lambda *_args: True
 
@@ -149,7 +163,7 @@ async def test_knowledge_search(request: Request):
         user_id=user_from_token(db,token).id
     runtime=resolve(settings,SYSTEM_PROMPT)
     context=KnowledgeContext(runtime,user_id,'S-call','MSG-call-question',token)
-    return {'hits':context.search((await request.json())['query'])}
+    return {'hits':await asyncio.to_thread(context.search,(await request.json())['query'])}
 
 mcp_server = FastMCP('isolated-customer-tools', stateless_http=True, json_response=True, streamable_http_path='/')
 

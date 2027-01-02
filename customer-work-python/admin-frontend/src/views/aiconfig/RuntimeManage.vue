@@ -8,7 +8,7 @@ import { useCrudPage } from '@/composables/useCrudPage'
 import { useAuthSubmissionScope } from '@/composables/useAuthSubmissionScope'
 import { useAuthStore } from '@/store/auth'
 import { request } from '@/api/request'
-import { emptyRuntimeForm, getSelection, pageRuntime, runtimeEditForm, runtimePayload,
+import { emptyRuntimeForm, getSelection, pageRuntime, runtimeEditForm, runtimePayload, knowledgeOptionDisabled,
   type ConfigEvent, type SkillOption, type SystemToolOption, type KnowledgeOption, type RuntimeForm, type RuntimeItem, type RuntimeKind, type Selection } from '@/api/runtimeConfig'
 import type { PageQuery } from '@/types/api'
 
@@ -192,7 +192,7 @@ onMounted(refresh)
           <el-form-item label="MCP 工具绑定"><el-select v-model="form.mcpIds" multiple filterable clearable placeholder="先采集并批准 MCP 工具"><el-option v-for="mcp in mcpOptions" :key="mcp.id" :value="mcp.id" :label="`${mcp.mcpName}（${mcp.approvedTools.length} 个只读工具）`" :disabled="!mcp.status || !mcp.approvedTools.length" /></el-select></el-form-item>
           <el-form-item label="Skill 绑定"><el-select v-model="form.skillIds" multiple filterable clearable :multiple-limit="8" placeholder="保存时固定当前版本"><el-option v-for="skill in skillOptions" :key="skill.id" :value="skill.id" :label="`${skill.skillName} · ${skill.skillCode} v${skill.versionNo}`" :disabled="!skill.status || !skill.currentVersionId" /></el-select></el-form-item>
           <el-form-item label="补充系统指令"><el-input v-model="form.systemPrompt" type="textarea" :rows="5" maxlength="12000" show-word-limit placeholder="补充客服口吻、业务说明等；基础客服事实约束和工具权限仍会保留" /></el-form-item>
-          <el-form-item label="知识库绑定"><el-select v-model="form.knowledgeBaseIds" multiple filterable clearable :multiple-limit="8" placeholder="保存时固定当前知识版本"><el-option v-for="base in knowledgeOptions" :key="base.id" :value="base.id" :label="`${base.name} · v${base.versionNo ?? '-'}（${base.documentCount} 篇）`" :disabled="!base.status || !base.currentVersionId" /></el-select></el-form-item>
+          <el-form-item label="知识库绑定"><el-select v-model="form.knowledgeBaseIds" multiple filterable clearable :multiple-limit="8" placeholder="保存时固定当前知识版本"><el-option v-for="base in knowledgeOptions" :key="base.id" :value="base.id" :label="`${base.name} · v${base.versionNo ?? '-'}（${base.documentCount} 篇）`" :disabled="knowledgeOptionDisabled(base)" /></el-select></el-form-item>
           <p class="hint">绑定后每轮只检索这些知识库的固定版本及公共本地 FAQ。保存会使当前版本对本智能体生效，与全局公开发布独立；文档停用、删除和权限限制仍实时生效。</p>
           <el-form-item label="系统工具绑定"><el-select v-model="form.systemToolIds" multiple clearable :multiple-limit="2" placeholder="可选，按需要授予工具能力"><el-option v-for="group in systemToolOptions" :key="group.id" :value="group.id" :label="`${group.toolName}（${group.operationCount} 项${group.enabled ? '' : '，已停用'}）`" :disabled="!group.operationCount" /></el-select></el-form-item>
           <p class="hint">HTTP 工具包含远端写操作；本地工具的令牌、密钥等输入会进入模型上下文。请按实际需要绑定，停用后不能执行。</p>

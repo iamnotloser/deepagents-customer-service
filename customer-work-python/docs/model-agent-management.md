@@ -22,7 +22,7 @@ MCP 与个人草稿的后续实现见 [MCP 工具绑定与草稿发布](mcp-agen
 | 智能体 CRUD、启停、系统提示词 | 已实现补充指令方式，保留基础客服指令 |
 | 变更保护与记录 | 事务、全局数据库写锁、行版本、默认/引用保护；操作记录不含密钥 |
 | 模型资产目录、原生厂商协议、健康自动检查、认证审批、路由/主备/实验 | 待实现；目前只支持 OpenAI 兼容协议 |
-| MCP/Skill/系统工具和知识库按智能体绑定、子智能体 | MCP 只读、Skill 固定版本、两组系统工具及本地知识固定版本/自动召回已接通，见 [Skill 绑定](skill-runtime.md)、[系统工具运行](system-tool-runtime.md)、[知识绑定](agent-knowledge-binding.md)；向量检索和子智能体待实现 |
+| MCP/Skill/系统工具和知识库按智能体绑定、子智能体 | MCP 只读、Skill 固定版本、两组系统工具及本地知识固定版本/自动召回已接通，见 [Skill 绑定](skill-runtime.md)、[系统工具运行](system-tool-runtime.md)、[知识绑定](agent-knowledge-binding.md)；独立 Embedding 与 MySQL 向量检索见 [向量检索](knowledge-vector-search.md)，子智能体待实现 |
 | 智能体草稿、试运行、发布/回滚、渠道绑定、独立记忆 | 个人草稿及本地事务发布已接通；试运行、回滚、渠道和独立记忆待实现 |
 
 页面仍使用原后台外壳、Element Plus 表单/表格和公共 CRUD 状态处理。原 `ModelManage.vue`、`AgentManage.vue` 源码保留，Python 后端通过 `python-runtime-config:view` 标识已接通的适配页面，路由据此使用 `PythonModelManage.vue` / `PythonAgentManage.vue`；没有该标识的 Java 后端继续使用原管理页，只开放已接通能力，不以静态原页面充当功能完成。未完成完整 Java 差分验收。

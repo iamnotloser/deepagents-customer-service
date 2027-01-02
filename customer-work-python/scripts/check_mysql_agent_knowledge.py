@@ -4,6 +4,7 @@ Run: python -m scripts.check_mysql_agent_knowledge
 The application's schema is never migrated, reset or used for test data.
 """
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import traceback
+import threading
 from uuid import uuid4
 
 from cryptography.fernet import Fernet
@@ -35,9 +37,15 @@ try:
     created = True
     os.environ.update(DATABASE_URL=root_url.set(database=name, query={'charset':'utf8mb4'}).render_as_string(hide_password=False),
         JWT_SECRET='isolated-knowledge-secret-at-least-32-bytes', MODEL_CONFIG_ENCRYPTION_KEY=Fernet.generate_key().decode(),
-        SKILL_STORAGE_DIR=temporary.name)
+        SKILL_STORAGE_DIR=temporary.name,KNOWLEDGE_EMBEDDING_ENABLED='false')
     def migrate(*args):
         outcome = subprocess.run([sys.executable, '-m', 'alembic', *args], cwd=project, env=os.environ, capture_output=True, text=True)
+        if outcome.returncode:
+            # Redact configured passwords before showing a useful failure diagnostic.
+            diagnostic=outcome.stderr
+            for value in values.values():
+                if value and len(value)>5: diagnostic=diagnostic.replace(value,'[redacted]')
+            print(diagnostic[-3500:],flush=True)
         assert outcome.returncode == 0, 'isolated migration failed'
     migrate('upgrade', 'head')
     from fastapi.testclient import TestClient
@@ -128,18 +136,59 @@ try:
                 pass
             else:
                 raise AssertionError('referenced immutable version deletion was not blocked')
-        before = ok(client.get(f'/api/aiconfig/agent/{identity}',headers=headers))
+        from app import knowledge_vectors as vectors
+        old_settings,old_embed=vectors.settings,vectors.embed
+        vectors.settings=replace(old_settings,knowledge_embedding_enabled=True,knowledge_embedding_model='isolated-vector',
+            knowledge_embedding_base_url='https://embedding.example.test/v1',knowledge_embedding_api_key='synthetic-isolated-vector-key',
+            knowledge_embedding_dimensions=3)
+        fifth=sync(5)
+        build_path=f"{prefix}/{base['id']}/versions/{fifth['knowledgeBaseVersionId']}/vector-index"
+        entered,release=threading.Event(),threading.Event()
+        def blocked_embed(texts,_descriptor,_deadline):
+            entered.set()
+            assert release.wait(15),'provider check timed out'
+            return [[1.,0.,0.] for _ in texts]
+        vectors.embed=blocked_embed
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            pending=pool.submit(client.post,build_path,headers=headers)
+            try:
+                assert entered.wait(15),'provider was not reached'
+                conflict=pool.submit(client.post,build_path,headers=other).result(timeout=5)
+                assert conflict.status_code==409,'duplicate build was not excluded'
+                current=ok(client.get(prefix,headers=other))[0]
+                changed=pool.submit(client.patch,f"{prefix}/{base['id']}/status",headers=other,
+                    json={'expectedRevision':current['revision'],'status':0}).result(timeout=5)
+                assert changed.status_code==200,'configuration lock held across provider call'
+            finally:
+                release.set()
+            assert pending.result(timeout=15).status_code==409,'late build ignored live disable'
+        with application_engine.connect() as conn:
+            assert conn.execute(text('SELECT COUNT(*) FROM knowledge_vector_chunks')).scalar()==0,'partial index was published'
+        current=ok(client.get(prefix,headers=other))[0]
+        ok(client.patch(f"{prefix}/{base['id']}/status",headers=other,json={'expectedRevision':current['revision'],'status':1}))
+        vectors.embed=lambda texts,_descriptor,_deadline:[[1.,0.,0.] for _ in texts]
+        built=ok(client.post(build_path,headers=headers))
+        assert built['status']=='READY'
+        bound=ok(client.put(f'/api/aiconfig/agent/{identity}',headers=headers,json={**data,'revision':2}))
+        assert bound['knowledgeBindings'][0]['indexId']==built['id']
+        assert context().search('How can I repair a broken product?')[0]['answer']=='SKU42 warranty V5'
+        guarded=subprocess.run([sys.executable,'-m','alembic','downgrade','f4b8d2a6c931'],cwd=project,env=os.environ,capture_output=True,text=True)
+        assert guarded.returncode!=0 and 'Detach all vector knowledge bindings' in guarded.stderr,'bound index downgrade was not guarded'
+        before=ok(client.put(f'/api/aiconfig/agent/{identity}',headers=headers,json={**data,'revision':3,'knowledgeBaseIds':[]}))
+        vectors.settings,vectors.embed=old_settings,old_embed
     application_engine.dispose()
     migrate('downgrade','e3a6c9f2b710')
     with root.connect() as conn:
-        assert conn.execute(text(f'SELECT revision FROM `{name}`.agent_definitions WHERE id=:id'),{'id':identity}).scalar()==2
-        assert conn.execute(text(f'SELECT COUNT(*) FROM `{name}`.managed_knowledge_versions')).scalar()==4
+        assert conn.execute(text(f'SELECT revision FROM `{name}`.agent_definitions WHERE id=:id'),{'id':identity}).scalar()==4
+        assert conn.execute(text(f'SELECT COUNT(*) FROM `{name}`.managed_knowledge_versions')).scalar()==5
         assert conn.execute(text(f'SELECT COUNT(*) FROM `{name}`.system_tool_calls')).scalar()==0
     migrate('upgrade','head')
+    with root.connect() as conn:
+        assert conn.execute(text("SELECT DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=:schema AND TABLE_NAME='knowledge_vector_chunks' AND COLUMN_NAME='embedding_json'"),{'schema':name}).scalar()=='longtext'
     with TestClient(app) as client:
         after = ok(client.get(f'/api/aiconfig/agent/{identity}',headers=headers))
         assert after['knowledgeBaseIds']==[] and after['revision']==before['revision']
-    print('MySQL PASS: frozen knowledge, cross-admin publish/retry, current reads after snapshot, live ACL, private audit, FK and up/down migration.',flush=True)
+    print('MySQL PASS: frozen knowledge, cross-admin publish/retry, current reads, ACL, vector build concurrency, unlocked provider I/O, live disable, semantic ranking and guarded up/down migration.',flush=True)
 except Exception as error:
     print('MySQL knowledge check failed: '+type(error).__name__+(': '+str(error) if isinstance(error,AssertionError) else '; details withheld'),flush=True)
     frames=[frame for frame in traceback.extract_tb(error.__traceback__) if Path(frame.filename).name==Path(__file__).name]

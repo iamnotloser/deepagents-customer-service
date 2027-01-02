@@ -20,7 +20,9 @@ def configure_test_environment():
         SUPPORT_TOKEN='test-support-token-with-at-least-32-characters',
         MODEL_NAME='isolated-test-model',MODEL_BASE_URL='https://api.example.test/v1',MODEL_API_KEY='synthetic-test-model-key',
         MODEL_CONFIG_ENCRYPTION_KEY='',MODEL_CONFIG_KEY_FILE=str(_root/'secrets'/'model.key'),
-        MODEL_ALLOW_PRIVATE_NETWORK='false',MCP_ALLOW_PRIVATE_NETWORK='false',SYSTEM_TOOL_HTTP_ALLOWED_HOSTS='')
+        MODEL_ALLOW_PRIVATE_NETWORK='false',MCP_ALLOW_PRIVATE_NETWORK='false',SYSTEM_TOOL_HTTP_ALLOWED_HOSTS='',
+        KNOWLEDGE_EMBEDDING_ENABLED='false',KNOWLEDGE_EMBEDDING_BASE_URL='',KNOWLEDGE_EMBEDDING_API_KEY='',
+        KNOWLEDGE_EMBEDDING_MODEL='',KNOWLEDGE_EMBEDDING_DIMENSIONS='1024',KNOWLEDGE_EMBEDDING_ALLOW_PRIVATE_NETWORK='false')
     for key, folder in [('ATTACHMENT_DIR','attachments'),('AVATAR_DIR','avatars'),('LOGIN_IMAGE_DIR','login-images'),('SKILL_STORAGE_DIR','skills')]:
         os.environ[key] = str(_root / folder)
     return _url

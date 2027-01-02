@@ -486,15 +486,17 @@ def sync(base_id: int, source_id: int, data: Sync, account: AdminAccount = Depen
 
 @router.get('/bases/{base_id}/versions')
 def versions(base_id: int, _account: AdminAccount = Depends(can_view), db: Session = Depends(get_db)):
+    from .knowledge_vectors import index_options
     if not db.get(ManagedKnowledgeBase, base_id):
         raise HTTPException(404, '知识库不存在')
     projection = db.scalar(select(ManagedKnowledgeProjection).where(ManagedKnowledgeProjection.base_id == base_id))
     published_id = projection.version_id if projection else None
     rows = db.scalars(select(ManagedKnowledgeVersion).where(ManagedKnowledgeVersion.base_id == base_id)
                       .order_by(ManagedKnowledgeVersion.version_no.desc()).limit(100)).all()
+    indexes,mode=index_options(db,[item.id for item in rows])
     return result([{'id': item.id, 'versionNo': item.version_no, 'documentCount': item.document_count,
                     'snapshotHash': item.snapshot_hash, 'createdAtMs': item.created_at_ms,
-                    'published': item.id == published_id} for item in rows])
+                    'published': item.id == published_id,'retrievalMode':mode,'vectorIndex':indexes.get(item.id)} for item in rows])
 
 
 @router.get('/bases/{base_id}/sources/{source_id}/runs')

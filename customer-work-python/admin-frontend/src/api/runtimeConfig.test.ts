@@ -1,9 +1,18 @@
 import { describe, expect, it, vi } from 'vitest'
-import { emptyRuntimeForm, runtimeEditForm, runtimePayload } from './runtimeConfig'
+import { emptyRuntimeForm, runtimeEditForm, runtimePayload, knowledgeOptionDisabled } from './runtimeConfig'
 
 vi.mock('./request', () => ({ request: vi.fn() }))
 
 describe('runtime form boundaries', () => {
+  it('requires a ready index only for explicitly enabled vector retrieval', () => {
+    const base = { id: 1, name: '知识', status: 1, currentVersionId: 3, versionNo: 1, documentCount: 1 }
+    expect(knowledgeOptionDisabled(base)).toBe(false)
+    expect(knowledgeOptionDisabled({ ...base, retrievalMode: 'CONFIG_REQUIRED' })).toBe(true)
+    expect(knowledgeOptionDisabled({ ...base, retrievalMode: 'VECTOR' })).toBe(true)
+    expect(knowledgeOptionDisabled({ ...base, retrievalMode: 'VECTOR', vectorIndex: { id: 2, status: 'FAILED' } })).toBe(true)
+    expect(knowledgeOptionDisabled({ ...base, retrievalMode: 'VECTOR', vectorIndex: { id: 2, status: 'READY' } })).toBe(false)
+    expect(knowledgeOptionDisabled({ ...base, status: 0 })).toBe(true)
+  })
   it('keeps knowledge selections independent from persisted rows and pending requests', () => {
     const row = { id: 8, revision: 2, status: 1, isDefault: true, updatedAtMs: 0, knowledgeBaseIds: [5] }
     const form = runtimeEditForm(row)

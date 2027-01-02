@@ -13,7 +13,8 @@ interface KnowledgeSource { id: number; knowledgeBaseId: number; sourceCode: str
   sourceType: string; status: number; defaultAcl: Acl; freshnessSlaMinutes: number; qualityThreshold: string;
   currentCheckpoint: string | null; lastSuccessfulSyncAtMs: number | null; revision: number }
 interface KnowledgeVersion { id: number; versionNo: number; documentCount: number; snapshotHash: string;
-  createdAtMs: number; published: boolean }
+  createdAtMs: number; published: boolean; retrievalMode?: string;
+  vectorIndex?: { id: number; status: string; chunkCount: number; errorCode: string | null } | null }
 interface SyncRun { id: number; sourceId: number; requestId: string; syncMode: string; status: string;
   checkpointBefore: string | null; checkpointAfter: string; receivedCount: number; upsertedCount: number;
   deletedCount: number; unchangedCount: number; activeDocumentCount: number; duplicateContentCount: number;
@@ -49,6 +50,7 @@ const publishCheck = ref<PublishCheck | null>(null)
 const publishCheckLoading = ref(false)
 const publishCheckTarget = ref<KnowledgeVersion | null>(null)
 const publishingId = ref<number | null>(null)
+const indexingId = ref<number | null>(null)
 const docsDialogVisible = ref(false)
 const docsVersion = ref<KnowledgeVersion | null>(null)
 const docs = ref<VersionDocument[]>([])
@@ -75,6 +77,24 @@ const canSync = computed(() => auth.hasPermission('knowledge-base:source-sync'))
 
 function formatTime(value: number | null) {
   return value ? new Date(value).toLocaleString() : '-'
+}
+
+async function buildVectorIndex(version: KnowledgeVersion) {
+  if (!canSync.value || !selectedBase.value?.status || indexingId.value !== null) return
+  const current = captureIdentity(), baseId = selectedBaseId.value
+  try { await ElMessageBox.confirm('将该版本文档发送到已配置的向量服务，可能产生费用。构建不会改变智能体已有绑定，是否继续？', '构建向量索引') }
+  catch { return }
+  if (!current() || baseId !== selectedBaseId.value) return
+  indexingId.value = version.id
+  try {
+    await request({ url: `${root}/bases/${baseId}/versions/${version.id}/vector-index`, method: 'post', timeout: 150000 })
+    if (current() && baseId === selectedBaseId.value) {
+      message.value = '向量索引构建完成，重新保存或发布智能体后才会绑定此索引'
+      await loadBaseDetail()
+    }
+  } catch {
+    if (current() && baseId === selectedBaseId.value) { message.value = '构建未确认成功，请刷新版本状态后再决定是否重试'; await loadBaseDetail() }
+  } finally { if (current()) indexingId.value = null }
 }
 
 async function toggleStatus(source?: KnowledgeSource) {
@@ -419,6 +439,7 @@ onMounted(loadBases)
       </div>
 
       <h2>版本快照</h2>
+      <p class="hint">向量检索需单独配置知识 Embedding、构建版本索引，再保存或发布智能体。未启用时保留字面检索；构建中和失败的索引不能用于发布。</p>
       <p v-if="projections.length" class="hint">
         当前全局公开检索版本：版本 {{ projections[0].versionNo }}，公开文档 {{ projections[0].projectedDocumentCount }} 篇，
         跳过 {{ projections[0].skippedDocumentCount }} 篇，发布于 {{ formatTime(projections[0].projectedAtMs) }}。
@@ -435,8 +456,10 @@ onMounted(loadBases)
             <el-tag :type="row.published ? 'success' : 'info'">{{ row.published ? '已发布' : '未发布' }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="240" fixed="right">
+        <el-table-column label="向量索引" min-width="130"><template #default="{ row }: { row: KnowledgeVersion }">{{ row.retrievalMode === 'LITERAL' || !row.retrievalMode ? '未启用' : row.retrievalMode === 'CONFIG_REQUIRED' ? '待配置' : row.vectorIndex?.status === 'READY' ? `就绪 · ${row.vectorIndex.chunkCount} 块` : row.vectorIndex?.status === 'BUILDING' ? '构建中' : row.vectorIndex?.status === 'FAILED' ? '构建失败' : '未构建' }}</template></el-table-column>
+        <el-table-column label="操作" width="330" fixed="right">
           <template #default="{ row }: { row: KnowledgeVersion }">
+            <el-button v-if="canSync && row.retrievalMode === 'VECTOR'" link :loading="indexingId === row.id" :disabled="indexingId !== null || !selectedBase?.status || row.vectorIndex?.status === 'READY'" @click="buildVectorIndex(row)">{{ row.vectorIndex?.status === 'FAILED' ? '重试构建' : '构建索引' }}</el-button>
             <el-button link type="primary" @click="openVersionDocuments(row)">文档</el-button>
             <el-button link type="primary" @click="openPublishCheck(row)">发布前检查</el-button>
             <el-button v-if="canEdit" link type="primary" :loading="publishingId === row.id"

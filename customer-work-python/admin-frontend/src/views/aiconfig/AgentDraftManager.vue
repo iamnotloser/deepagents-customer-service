@@ -2,7 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import { request } from '@/api/request'
-import { emptyRuntimeForm, runtimeEditForm, runtimePayload, type RuntimeItem, type SkillOption, type SystemToolOption, type KnowledgeOption } from '@/api/runtimeConfig'
+import { emptyRuntimeForm, runtimeEditForm, runtimePayload, knowledgeOptionDisabled, type RuntimeItem, type SkillOption, type SystemToolOption, type KnowledgeOption } from '@/api/runtimeConfig'
 import { useAuthStore } from '@/store/auth'
 import { useAuthSubmissionScope } from '@/composables/useAuthSubmissionScope'
 
@@ -154,7 +154,7 @@ watch([() => auth.token, () => auth.loginGeneration, () => auth.permissions.join
       <el-form-item label="绑定模型" prop="modelId" :rules="[{ required: true, message: '发布前请选择模型' }]"><el-select v-model="form.modelId" filterable><el-option v-for="model in models" :key="model.id" :value="model.id" :label="model.modelName" :disabled="!model.status" /></el-select></el-form-item>
       <el-form-item label="MCP 工具绑定"><el-select v-model="form.mcpIds" multiple filterable clearable placeholder="可选，先在 MCP 工具管理中采集并批准"><el-option v-for="mcp in mcps" :key="mcp.id" :value="mcp.id" :label="`${mcp.mcpName}（${mcp.approvedTools.length} 个只读工具）`" :disabled="!mcp.status || !mcp.approvedTools.length" /></el-select></el-form-item>
       <el-form-item label="Skill 绑定"><el-select v-model="form.skillIds" multiple filterable clearable :multiple-limit="8" placeholder="发布时固定当前版本"><el-option v-for="skill in skills" :key="skill.id" :value="skill.id" :label="`${skill.skillName} · ${skill.skillCode} v${skill.versionNo}`" :disabled="!skill.status || !skill.currentVersionId" /></el-select></el-form-item>
-      <el-form-item label="知识库绑定"><el-select v-model="form.knowledgeBaseIds" multiple filterable clearable :multiple-limit="8" placeholder="发布时固定当前知识版本"><el-option v-for="base in knowledge" :key="base.id" :value="base.id" :label="`${base.name} · v${base.versionNo ?? '-'}（${base.documentCount} 篇）`" :disabled="!base.status || !base.currentVersionId" /></el-select></el-form-item>
+      <el-form-item label="知识库绑定"><el-select v-model="form.knowledgeBaseIds" multiple filterable clearable :multiple-limit="8" placeholder="发布时固定当前知识版本"><el-option v-for="base in knowledge" :key="base.id" :value="base.id" :label="`${base.name} · v${base.versionNo ?? '-'}（${base.documentCount} 篇）`" :disabled="knowledgeOptionDisabled(base)" /></el-select></el-form-item>
       <p>仅保存草稿不改变客服。发布时固定知识库当前版本并用于每轮自动召回，与全局公开发布独立。</p>
       <el-form-item label="系统工具绑定"><el-select v-model="form.systemToolIds" multiple clearable :multiple-limit="2" placeholder="可选，发布后生效"><el-option v-for="group in systemTools" :key="group.id" :value="group.id" :label="`${group.toolName}（${group.operationCount} 项${group.enabled ? '' : '，已停用'}）`" :disabled="!group.operationCount" /></el-select></el-form-item>
       <p>HTTP 工具含远端写操作；本地工具的令牌、密钥等输入会进入模型上下文。请按实际需要绑定。</p>

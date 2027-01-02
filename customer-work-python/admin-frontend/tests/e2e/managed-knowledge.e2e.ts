@@ -157,7 +157,8 @@ test('只读账号没有新建、同步和发布入口', async ({ page }) => {
       freshnessSlaMinutes: 1440, qualityThreshold: '0.8000', currentCheckpoint: null,
       lastSuccessfulSyncAtMs: null, revision: 1 }] } })
     if (path.endsWith('/versions')) return route.fulfill({ json: { code: 0, data: [{ id: 10, versionNo: 1,
-      documentCount: 1, snapshotHash: 'hash-1', createdAtMs: 1, published: false }] } })
+      documentCount: 1, snapshotHash: 'hash-1', createdAtMs: 1, published: false,
+      retrievalMode: 'VECTOR', vectorIndex: null }] } })
     if (path.endsWith('/projections') || path.endsWith('/runs')) return route.fulfill({ json: { code: 0, data: [] } })
     return route.fulfill({ json: { code: 0, data: [{ id: 1, name: '只读知识库', status: 1, revision: 1,
       createdAtMs: 1, updatedAtMs: 1 }] } })
@@ -167,6 +168,7 @@ test('只读账号没有新建、同步和发布入口', async ({ page }) => {
   await expect(page.getByRole('button', { name: '新建知识库' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '新增知识源' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '同步', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '构建索引', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '发布', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '同步记录' })).toBeVisible()
   await expect(page.getByRole('button', { name: '发布前检查' })).toBeVisible()

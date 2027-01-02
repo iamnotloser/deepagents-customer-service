@@ -6,8 +6,12 @@ export interface SkillBinding { id: number; versionId: number; versionNo: number
 export interface SkillOption { id: number; skillName: string; skillCode: string; status: number; currentVersionId: number | null; versionNo: number }
 export interface SystemToolBinding { id: number; toolCode: string; toolName: string }
 export interface SystemToolOption extends SystemToolBinding { enabled: number; operationCount: number }
-export interface KnowledgeBinding { id: number; name: string; versionId: number; versionNo: number; snapshotHash: string; documentCount: number }
-export interface KnowledgeOption { id: number; name: string; status: number; currentVersionId: number | null; versionNo: number | null; documentCount: number }
+export interface KnowledgeBinding { id: number; name: string; versionId: number; versionNo: number; snapshotHash: string; documentCount: number; retrievalMode?: string; indexId?: number }
+export interface KnowledgeOption { id: number; name: string; status: number; currentVersionId: number | null; versionNo: number | null; documentCount: number; retrievalMode?: string; vectorIndex?: { id: number; status: string } | null }
+export function knowledgeOptionDisabled(base: KnowledgeOption) {
+  return !base.status || !base.currentVersionId || base.retrievalMode === 'CONFIG_REQUIRED'
+    || (base.retrievalMode === 'VECTOR' && base.vectorIndex?.status !== 'READY')
+}
 export interface RuntimeItem {
   id: number; revision: number; status: number; isDefault: boolean; updatedAtMs: number
   modelName?: string; deploymentCode?: string; model?: string; baseUrl?: string
