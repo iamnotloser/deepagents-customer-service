@@ -157,6 +157,8 @@ def publish(identity: UUID, data: PublishInput, account=Depends(agent_edit), db:
         row.updated_at_ms = now_ms()
     from .skill_runtime import replace_bindings
     replace_bindings(db, row)
+    from .knowledge_runtime import replace_bindings as replace_knowledge
+    replace_knowledge(db, row)
     snapshot = agent_json(row, selected, db.get(ModelDeployment, row.model_id))
     try:
         encoded = encode(snapshot)

@@ -139,7 +139,17 @@ def test_runtime():
     selected = resolve(settings, SYSTEM_PROMPT)
     return {'model': selected.model, 'prompt': selected.system_prompt, 'temperature': selected.temperature,
             'maxTokens': selected.max_tokens, 'recursionLimit': selected.recursion_limit, 'mcpCount': len(selected.mcp_bindings), 'skillBindings': list(selected.skill_bindings),
-            'systemToolBindings':list(selected.system_tool_bindings)}
+            'systemToolBindings':list(selected.system_tool_bindings), 'knowledgeBindings':list(selected.knowledge_bindings)}
+
+@app.post('/__test/knowledge-search')
+async def test_knowledge_search(request: Request):
+    from app.knowledge_runtime import KnowledgeContext
+    token=request.headers.get('authorization','').removeprefix('Bearer ').strip()
+    with SessionLocal() as db:
+        user_id=user_from_token(db,token).id
+    runtime=resolve(settings,SYSTEM_PROMPT)
+    context=KnowledgeContext(runtime,user_id,'S-call','MSG-call-question',token)
+    return {'hits':context.search((await request.json())['query'])}
 
 mcp_server = FastMCP('isolated-customer-tools', stateless_http=True, json_response=True, streamable_http_path='/')
 

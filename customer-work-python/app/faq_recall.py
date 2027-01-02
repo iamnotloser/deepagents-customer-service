@@ -6,9 +6,11 @@ import unicodedata
 from langchain_core.tools import tool
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import aliased
 
 from .db import SessionLocal
-from .models import Knowledge, ManagedKnowledgeProjectionDocument
+from .models import (Knowledge,ManagedKnowledgeBase,ManagedKnowledgeDocument,ManagedKnowledgeProjection,
+    ManagedKnowledgeProjectionDocument,ManagedKnowledgeRevision,ManagedKnowledgeSource)
 
 STOP = set('的了是在我你他她它们有和就不人都一上也很到说要去会着没看好自这那个吗呢吧啊把被给什么怎样还能可以过呀')
 SEPARATORS = re.compile(r'[,，、;；\s]+')
@@ -50,20 +52,40 @@ def key_terms(query: str) -> list[str]:
 
 
 def published_knowledge_ranking(db, terms: list[str]) -> list[tuple]:
-    # 只查询已发布版本投影到本地客服检索副本的公开文档。
+    # Recheck live visibility before selecting any copied document body.
+    from .managed_knowledge import Acl,clean_acl
+    from fastapi import HTTPException
+    current=aliased(ManagedKnowledgeRevision)
     title = func.lower(ManagedKnowledgeProjectionDocument.title)
     content = func.lower(ManagedKnowledgeProjectionDocument.content)
     def present(column, term):
         return func.instr(column, term) > 0
     matched = sum((case((or_(present(title, term), present(content, term)), 1), else_=0) for term in terms))
-    rows = db.execute(select(ManagedKnowledgeProjectionDocument, matched.label('matched'))
-        .where(matched > 0)
+    rows = db.execute(select(ManagedKnowledgeProjectionDocument.id,matched.label('matched'),
+        ManagedKnowledgeRevision.acl_json,current.acl_json)
+        .join(ManagedKnowledgeProjection,ManagedKnowledgeProjection.id==ManagedKnowledgeProjectionDocument.projection_id)
+        .join(ManagedKnowledgeBase,ManagedKnowledgeBase.id==ManagedKnowledgeProjection.base_id)
+        .join(ManagedKnowledgeSource,ManagedKnowledgeSource.id==ManagedKnowledgeProjectionDocument.source_id)
+        .join(ManagedKnowledgeRevision,ManagedKnowledgeRevision.id==ManagedKnowledgeProjectionDocument.revision_id)
+        .join(ManagedKnowledgeDocument,ManagedKnowledgeDocument.id==ManagedKnowledgeRevision.document_id)
+        .join(current,current.id==ManagedKnowledgeDocument.current_revision_id)
+        .where(matched>0,ManagedKnowledgeBase.status==1,ManagedKnowledgeSource.status==1,
+            ManagedKnowledgeSource.base_id==ManagedKnowledgeBase.id,ManagedKnowledgeDocument.deleted.is_(False),
+            ManagedKnowledgeRevision.operation=='UPSERT',current.operation=='UPSERT',current.document_id==ManagedKnowledgeDocument.id)
         .order_by(matched.desc(), ManagedKnowledgeProjectionDocument.id).limit(100)).all()
-    return [(item, count) for item, count in rows]
+    approved={}
+    for identity,count,frozen,live in rows:
+        try:
+            if all(clean_acl(Acl.model_validate_json(value))['mode']=='PUBLIC' for value in (frozen,live)):
+                approved[identity]=count
+        except (ValueError,HTTPException):
+            continue
+    if not approved: return []
+    return [(item,approved[item.id]) for item in db.scalars(select(ManagedKnowledgeProjectionDocument)
+        .where(ManagedKnowledgeProjectionDocument.id.in_(approved)))]
 
 
-@tool
-def search_faq(query: str) -> str:
+def recall(query: str, *, include_published: bool = True) -> dict:
     """按关键词查询本地演示 FAQ；仅返回相关条目和已记录来源，不推测缺失事实。"""
     query = query.strip()
     try:
@@ -71,12 +93,12 @@ def search_faq(query: str) -> str:
             raise ValueError('query too long')
         query.encode('utf-8')
     except (ValueError, UnicodeEncodeError):
-        return json.dumps({'error': '问题过长或包含无效字符，请简化后重试'}, ensure_ascii=False)
+        return {'error': '问题过长或包含无效字符，请简化后重试'}
     terms = key_terms(query)
     if len(terms) > 32:
-        return json.dumps({'error': '问题包含过多检索词，请简化后重试'}, ensure_ascii=False)
+        return {'error': '问题包含过多检索词，请简化后重试'}
     if not terms:
-        return json.dumps({'hits': [], 'note': '没有足够的检索词，请补充问题。'}, ensure_ascii=False)
+        return {'hits': [], 'note': '没有足够的检索词，请补充问题。'}
     try:
         with SessionLocal() as db:
             keyword = func.lower(func.coalesce(Knowledge.keywords, ''))
@@ -97,14 +119,20 @@ def search_faq(query: str) -> str:
                 if hits or count * 2 >= len(terms):
                     ranked.append((hits, count, 0, item.id,
                                    {'question': item.question, 'answer': item.answer, 'source': item.source}))
-            published = published_knowledge_ranking(db, terms)
+            published = published_knowledge_ranking(db, terms) if include_published else []
             for item, count in published:
                 if count * 2 >= len(terms):
                     ranked.append((0, count, 1, item.id, {'question': item.title,
                                                           'answer': item.content[:4000],
                                                           'source': item.source_name}))
             ranked.sort(key=lambda row: (-row[0], -row[1], row[2], row[3]))
-            return json.dumps({'hits': [hit for *_, hit in ranked[:5]],
-                               'note': '仅为本地演示 FAQ 与已发布知识库的字面匹配；未记录来源的条目来源未知。'}, ensure_ascii=False)
+            return {'hits': [hit for *_, hit in ranked[:5]],
+                    'note': '仅为本地演示 FAQ 与已发布知识库的字面匹配；未记录来源的条目来源未知。'}
     except SQLAlchemyError:
-        return json.dumps({'error': '知识库检索暂时不可用，请稍后重试'}, ensure_ascii=False)
+        return {'error': '知识库检索暂时不可用，请稍后重试'}
+
+
+@tool
+def search_faq(query:str)->str:
+    """按关键词查询本地演示 FAQ 与全局公开发布资料，不推测缺失事实。"""
+    return json.dumps(recall(query),ensure_ascii=False)

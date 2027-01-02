@@ -12,6 +12,7 @@ from . import admin, admin_after_sales, admin_ai_audit, admin_business_outcome, 
 from . import admin_runtime, admin_mcp, agent_drafts, admin_system_tools, admin_skills, site_messages, admin_dict
 from . import skill_runtime
 from . import system_tool_runtime
+from . import knowledge_runtime
 from .config import settings
 from .db import Base, engine
 
@@ -51,6 +52,7 @@ app.include_router(admin_system_tools.router)
 app.include_router(admin_skills.router)
 app.include_router(skill_runtime.router)
 app.include_router(system_tool_runtime.router)
+app.include_router(knowledge_runtime.router)
 app.include_router(site_messages.router)
 app.include_router(admin_dict.router)
 app.include_router(admin_tickets.router)

@@ -273,7 +273,7 @@ test('原运营后台与隔离 Python 后端完成登录、接单和回复', asy
     ]))
     await knowledgeSyncDialog.getByRole('button', { name: '开始同步' }).click()
     await expect(knowledgeSyncDialog).not.toBeVisible()
-    await expect(page.getByText('同步完成，已生成新的知识库版本快照（尚未发布到客服检索）')).toBeVisible()
+    await expect(page.getByText('同步完成，已生成新的知识库版本快照（尚未全局发布，可在智能体中独立绑定）')).toBeVisible()
     await expect(page.locator('.el-table__body tr:visible').filter({ hasText: 'FULL' })).toContainText('c1')
     await expect(page.locator('.el-table__body tr:visible').filter({ hasText: '1.0000' })).toContainText('1')
     await page.getByRole('button', { name: '发布前检查' }).click()
@@ -289,6 +289,59 @@ test('原运营后台与隔离 Python 后端完成登录、接单和回复', asy
     expect(knowledgeRecalled.hits).toEqual(expect.arrayContaining([
       expect.objectContaining({ question: '退货政策', source: '联调知识源' }),
     ]))
+    const searchBound = async () => {
+      const response = await fetch(`${origin}/__test/knowledge-search`, { method: 'POST', headers: customerHeaders,
+        body: JSON.stringify({ query: '签收后申请退货' }) })
+      expect(response.status).toBe(200)
+      return (await response.json()).hits
+    }
+    expect(await searchBound()).toEqual([]) // Global publication never bypasses an agent's bindings.
+    await page.goto('/aiconfig/agent')
+    await agentRow.getByRole('button', { name: '创建草稿' }).click()
+    await draftDialog.locator('.el-form-item').filter({ hasText: '知识库绑定' }).locator('.el-select').click()
+    await page.getByRole('option', { name: /联调知识库 · v1/ }).click()
+    await draftDialog.getByLabel('补充系统指令').click()
+    await draftDialog.getByRole('button', { name: '保存草稿', exact: true }).click()
+    await expect(draftDialog).toContainText('草稿版本：1')
+    expect((await (await fetch(`${origin}/__test/runtime`)).json()).knowledgeBindings).toEqual([])
+    await draftDialog.getByRole('button', { name: '发布草稿', exact: true }).click()
+    await expect(draftDialog).not.toBeVisible()
+    await expect(agentRow).toContainText('联调知识库 v1')
+    expect(await searchBound()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ answer: '签收后 7 天内可申请退货。', versionNo: 1, citation: 1 }),
+    ]))
+    const knowledgeOptions = await (await fetch(`${origin}/api/aiconfig/knowledge-base-options`, { headers: adminHeaders })).json()
+    const boundBase = knowledgeOptions.data.find((item: { name: string }) => item.name === '联调知识库')
+    const sourceList = await (await fetch(`${origin}/api/ops/managed-knowledge/bases/${boundBase.id}/sources`, { headers: adminHeaders })).json()
+    const source = sourceList.data[0]
+    expect((await fetch(`${origin}/api/ops/managed-knowledge/bases/${boundBase.id}/sources/${source.id}/sync`, {
+      method: 'POST', headers: adminHeaders, body: JSON.stringify({ requestId: 'browser-v2', expectedCheckpoint: 'c1',
+        checkpoint: 'c2', documents: [{ operation: 'UPSERT', externalId: 'd1', title: '退货政策', content: '签收后 14 天内可申请退货。' }] }),
+    })).status).toBe(200)
+    expect((await searchBound())[0].answer).toBe('签收后 7 天内可申请退货。')
+    await agentRow.getByRole('button', { name: '检索记录' }).click()
+    await expect(page.getByRole('heading', { name: '智能体知识检索记录' })).toBeVisible()
+    await expect(page.locator('.el-drawer:visible')).toContainText('HIT')
+    await expect(page.locator('.el-drawer:visible')).not.toContainText('签收后 7 天')
+    await page.getByRole('button', { name: '关闭此对话框' }).click()
+    await page.goto('/aiconfig/managed-knowledge')
+    const boundSourceRow = page.locator('.el-table__body tr:visible').filter({ hasText: '联调知识源' })
+    await boundSourceRow.getByRole('button', { name: '停用知识源', exact: true }).click()
+    await page.locator('.el-message-box').getByRole('button', { name: '确定', exact: true }).click()
+    await expect(boundSourceRow.getByRole('button', { name: '启用知识源', exact: true })).toBeVisible()
+    expect(await searchBound()).toEqual([])
+    await boundSourceRow.getByRole('button', { name: '启用知识源', exact: true }).click()
+    await page.locator('.el-message-box').getByRole('button', { name: '确定', exact: true }).click()
+    await expect(boundSourceRow.getByRole('button', { name: '停用知识源', exact: true })).toBeVisible()
+    expect((await searchBound())[0].answer).toContain('7 天')
+    await page.getByRole('button', { name: '停用知识库', exact: true }).click()
+    await page.locator('.el-message-box').getByRole('button', { name: '确定', exact: true }).click()
+    await expect(page.getByRole('button', { name: '启用知识库', exact: true })).toBeVisible()
+    expect(await searchBound()).toEqual([])
+    await page.getByRole('button', { name: '启用知识库', exact: true }).click()
+    await page.locator('.el-message-box').getByRole('button', { name: '确定', exact: true }).click()
+    await expect(page.getByRole('button', { name: '停用知识库', exact: true })).toBeVisible()
+    expect((await searchBound())[0].answer).toContain('7 天')
     await page.goto('/ops/prompt-version')
     await expect(page.getByText('运行时提示词证据', { exact: true })).toBeVisible()
     await expect(page.locator('.prompt-version-board')).toContainText('你是中文客服助手')

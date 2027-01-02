@@ -2,13 +2,14 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import AgentDraftManager from './AgentDraftManager.vue'
+import KnowledgeRetrievalLog from './KnowledgeRetrievalLog.vue'
 import CrudLoadState from '@/components/CrudLoadState.vue'
 import { useCrudPage } from '@/composables/useCrudPage'
 import { useAuthSubmissionScope } from '@/composables/useAuthSubmissionScope'
 import { useAuthStore } from '@/store/auth'
 import { request } from '@/api/request'
 import { emptyRuntimeForm, getSelection, pageRuntime, runtimeEditForm, runtimePayload,
-  type ConfigEvent, type SkillOption, type SystemToolOption, type RuntimeForm, type RuntimeItem, type RuntimeKind, type Selection } from '@/api/runtimeConfig'
+  type ConfigEvent, type SkillOption, type SystemToolOption, type KnowledgeOption, type RuntimeForm, type RuntimeItem, type RuntimeKind, type Selection } from '@/api/runtimeConfig'
 import type { PageQuery } from '@/types/api'
 
 const props = defineProps<{ kind: RuntimeKind }>()
@@ -23,8 +24,12 @@ const modelOptions = ref<RuntimeItem[]>([])
 const mcpOptions = ref<{ id: number; mcpName: string; status: number; approvedTools: string[] }[]>([])
 const skillOptions = ref<SkillOption[]>([])
 const systemToolOptions = ref<SystemToolOption[]>([])
+const knowledgeOptions = ref<KnowledgeOption[]>([])
 const draftSource = ref<RuntimeItem>()
 const draftOpenSeq = ref(0)
+const retrievalAgent = ref<number>()
+const retrievalOpenSeq = ref(0)
+function showRetrievals(row: RuntimeItem) { retrievalAgent.value = row.id; retrievalOpenSeq.value++ }
 const publications = ref<{ id: number; publishedRevision: number; configuration: unknown; publishedAtMs: number }[]>([])
 const publicationsVisible = ref(false)
 const optionsError = ref('')
@@ -56,12 +61,13 @@ async function loadContext() {
   catch { if (isCurrent()) selectionError.value = '运行配置加载失败，请刷新重试' }
   if (!isModel.value) {
     try {
-      const [options, mcps, skills, systemTools] = await Promise.all([request<RuntimeItem[]>({ url: '/aiconfig/model-options', method: 'get' }),
+      const [options, mcps, skills, systemTools, knowledge] = await Promise.all([request<RuntimeItem[]>({ url: '/aiconfig/model-options', method: 'get' }),
         request<typeof mcpOptions.value>({ url: '/aiconfig/mcp-options', method: 'get' }),
         request<SkillOption[]>({ url: '/aiconfig/skill-options', method: 'get' }),
-        request<SystemToolOption[]>({ url: '/aiconfig/system-tool-options', method: 'get' })])
-      if (isCurrent()) { modelOptions.value = options; mcpOptions.value = mcps; skillOptions.value = skills; systemToolOptions.value = systemTools; optionsError.value = '' }
-    } catch { if (isCurrent()) optionsError.value = '模型或工具选项加载失败，请刷新重试' }
+        request<SystemToolOption[]>({ url: '/aiconfig/system-tool-options', method: 'get' }),
+        request<KnowledgeOption[]>({ url: '/aiconfig/knowledge-base-options', method: 'get' })])
+      if (isCurrent()) { modelOptions.value = options; mcpOptions.value = mcps; skillOptions.value = skills; systemToolOptions.value = systemTools; knowledgeOptions.value = knowledge; optionsError.value = '' }
+    } catch { if (isCurrent()) optionsError.value = '模型、知识或工具选项加载失败，请刷新重试' }
   }
 }
 async function refresh() { await Promise.all([loadList(), loadContext()]) }
@@ -116,12 +122,14 @@ watch([() => auth.token, () => auth.loginGeneration, () => auth.permissions.join
   form.apiKey = ''; eventsVisible.value = false; events.value = []; selection.value = undefined
   modelOptions.value = []; mcpOptions.value = []; skillOptions.value = []; publications.value = []; publicationsVisible.value = false; actionMessage.value = ''; actionBusy.value = false
   systemToolOptions.value = []
+  knowledgeOptions.value = []
 })
 onMounted(refresh)
 </script>
 
 <template>
   <div class="page runtime-manage-page">
+    <KnowledgeRetrievalLog v-if="!isModel && auth.hasPermission('knowledge-base:view')" :agent-id="retrievalAgent" :open-seq="retrievalOpenSeq" />
     <el-card>
       <h1>{{ title }}管理</h1>
       <el-alert v-if="isModel" type="info" :closable="false" show-icon
@@ -151,6 +159,7 @@ onMounted(refresh)
         <el-table-column v-if="isModel" prop="baseUrl" label="API 地址" min-width="190" show-overflow-tooltip />
         <el-table-column v-if="!isModel" label="固定 Skill 版本" min-width="180"><template #default="{ row }: { row: RuntimeItem }"><span v-if="!row.skillBindings?.length">未绑定</span><el-tag v-for="skill in row.skillBindings" :key="skill.id">{{ skill.skillCode }} v{{ skill.versionNo }}</el-tag></template></el-table-column>
         <el-table-column v-if="!isModel" label="系统工具绑定" min-width="180"><template #default="{ row }: { row: RuntimeItem }"><span v-if="!row.systemToolBindings?.length">未绑定</span><el-tag v-for="group in row.systemToolBindings" :key="group.id">{{ group.toolName }}</el-tag></template></el-table-column>
+        <el-table-column v-if="!isModel" label="固定知识版本" min-width="180"><template #default="{ row }: { row: RuntimeItem }"><span v-if="!row.knowledgeBindings?.length">未绑定</span><el-tag v-for="base in row.knowledgeBindings" :key="base.id">{{ base.name }} v{{ base.versionNo }}</el-tag></template></el-table-column>
         <el-table-column v-if="isModel" label="密钥来源" min-width="110"><template #default="{ row }">{{ row.credentialSource === 'ENV' ? '环境变量' : '加密存储' }}</template></el-table-column>
         <el-table-column label="状态" width="110"><template #default="{ row }"><el-tag :type="row.status ? 'success' : 'info'">{{ row.status ? '启用' : '停用' }}</el-tag><el-tag v-if="row.isDefault">默认</el-tag></template></el-table-column>
         <el-table-column v-if="isModel" label="连接测试" min-width="135"><template #default="{ row }">{{ row.testStatus === 'PASS' ? '通过' : row.testStatus === 'FAIL' ? '失败' : '未测试' }}<span v-if="row.latencyMs != null"> · {{ row.latencyMs }}ms</span></template></el-table-column>
@@ -160,6 +169,7 @@ onMounted(refresh)
           <el-button v-if="isModel && canEdit" link type="primary" :disabled="!row.status || actionBusy" @click="testConnection(row)">测试连接</el-button>
           <el-button v-if="!isModel && canEdit" link type="primary" :disabled="actionBusy" @click="openDraft(row)">创建草稿</el-button>
           <el-button v-if="!isModel" link :disabled="actionBusy" @click="showPublications(row)">发布记录</el-button>
+          <el-button v-if="!isModel && auth.hasPermission('knowledge-base:view')" link :disabled="actionBusy" @click="showRetrievals(row)">检索记录</el-button>
           <el-button link :disabled="actionBusy" @click="showEvents(row)">记录</el-button>
           <el-button v-if="canEdit" link type="danger" :loading="deletingId === row.id" :disabled="row.isDefault || actionBusy" @click="handleDelete(row)">删除</el-button>
         </template></el-table-column>
@@ -182,6 +192,8 @@ onMounted(refresh)
           <el-form-item label="MCP 工具绑定"><el-select v-model="form.mcpIds" multiple filterable clearable placeholder="先采集并批准 MCP 工具"><el-option v-for="mcp in mcpOptions" :key="mcp.id" :value="mcp.id" :label="`${mcp.mcpName}（${mcp.approvedTools.length} 个只读工具）`" :disabled="!mcp.status || !mcp.approvedTools.length" /></el-select></el-form-item>
           <el-form-item label="Skill 绑定"><el-select v-model="form.skillIds" multiple filterable clearable :multiple-limit="8" placeholder="保存时固定当前版本"><el-option v-for="skill in skillOptions" :key="skill.id" :value="skill.id" :label="`${skill.skillName} · ${skill.skillCode} v${skill.versionNo}`" :disabled="!skill.status || !skill.currentVersionId" /></el-select></el-form-item>
           <el-form-item label="补充系统指令"><el-input v-model="form.systemPrompt" type="textarea" :rows="5" maxlength="12000" show-word-limit placeholder="补充客服口吻、业务说明等；基础客服事实约束和工具权限仍会保留" /></el-form-item>
+          <el-form-item label="知识库绑定"><el-select v-model="form.knowledgeBaseIds" multiple filterable clearable :multiple-limit="8" placeholder="保存时固定当前知识版本"><el-option v-for="base in knowledgeOptions" :key="base.id" :value="base.id" :label="`${base.name} · v${base.versionNo ?? '-'}（${base.documentCount} 篇）`" :disabled="!base.status || !base.currentVersionId" /></el-select></el-form-item>
+          <p class="hint">绑定后每轮只检索这些知识库的固定版本及公共本地 FAQ。保存会使当前版本对本智能体生效，与全局公开发布独立；文档停用、删除和权限限制仍实时生效。</p>
           <el-form-item label="系统工具绑定"><el-select v-model="form.systemToolIds" multiple clearable :multiple-limit="2" placeholder="可选，按需要授予工具能力"><el-option v-for="group in systemToolOptions" :key="group.id" :value="group.id" :label="`${group.toolName}（${group.operationCount} 项${group.enabled ? '' : '，已停用'}）`" :disabled="!group.operationCount" /></el-select></el-form-item>
           <p class="hint">HTTP 工具包含远端写操作；本地工具的令牌、密钥等输入会进入模型上下文。请按实际需要绑定，停用后不能执行。</p>
           <div class="parameters">

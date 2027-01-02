@@ -42,6 +42,7 @@ class AgentDefinition(Base):
     mcp_bindings_json: Mapped[str] = mapped_column(Text, default='[]')
     skill_bindings_json: Mapped[str] = mapped_column(Text, default='[]')
     system_tool_bindings_json: Mapped[str] = mapped_column(Text, default='[]')
+    knowledge_bindings_json: Mapped[str] = mapped_column(Text, default='[]')
     created_at_ms: Mapped[int] = mapped_column(BigInteger)
     updated_at_ms: Mapped[int] = mapped_column(BigInteger)
 
@@ -394,6 +395,31 @@ class ManagedKnowledgeSyncRun(Base):
     quality_score: Mapped[Decimal] = mapped_column(Numeric(5, 4))
     version_id: Mapped[int] = mapped_column(ForeignKey('managed_knowledge_versions.id'))
     created_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class AgentKnowledgeBinding(Base):
+    __tablename__ = 'agent_knowledge_bindings'
+    agent_id: Mapped[int] = mapped_column(ForeignKey('agent_definitions.id'), primary_key=True)
+    base_id: Mapped[int] = mapped_column(ForeignKey('managed_knowledge_bases.id'), primary_key=True, index=True)
+    version_id: Mapped[int] = mapped_column(ForeignKey('managed_knowledge_versions.id'), index=True)
+
+
+class KnowledgeRetrievalObservation(Base):
+    __tablename__ = 'knowledge_retrieval_observations'
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    agent_id: Mapped[int] = mapped_column(Integer, index=True)
+    agent_revision: Mapped[int] = mapped_column(Integer)
+    user_id: Mapped[str] = mapped_column(String(40))
+    session_id: Mapped[str] = mapped_column(String(40))
+    message_id: Mapped[str] = mapped_column(String(40), index=True)
+    status: Mapped[str] = mapped_column(String(20))
+    hit_count: Mapped[int] = mapped_column(Integer)
+    target_count: Mapped[int] = mapped_column(Integer)
+    versions_json: Mapped[str] = mapped_column(Text)
+    references_json: Mapped[str] = mapped_column(Text)
+    error_code: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    started_at_ms: Mapped[int] = mapped_column(BigInteger, index=True)
+    finished_at_ms: Mapped[int] = mapped_column(BigInteger)
 
 
 class ManagedKnowledgeProjection(Base):

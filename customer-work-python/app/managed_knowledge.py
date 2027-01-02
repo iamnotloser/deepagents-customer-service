@@ -13,7 +13,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .admin import require_permission, result
-from .admin_security import has_permission
 from .customer import now_ms
 from .db import get_db
 from .models import (AdminAccount, ManagedKnowledgeBase, ManagedKnowledgeDocument,
@@ -42,6 +41,11 @@ class Acl(BaseModel):
 class BaseCreate(BaseModel):
     requestId: UUID
     name: str = Field(min_length=1, max_length=128)
+
+
+class StatusUpdate(BaseModel):
+    expectedRevision: int = Field(ge=1)
+    status: Literal[0,1]
 
 
 class SourceCreate(BaseModel):
@@ -107,18 +111,14 @@ def clean_acl(acl: Acl) -> dict:
 
 
 def lock_account(db: Session, account: AdminAccount, permission: str) -> AdminAccount:
-    epoch = account.session_epoch
-    current = db.scalar(select(AdminAccount).where(AdminAccount.id == account.id).with_for_update()
-                        .execution_options(populate_existing=True))
-    if not current or not current.enabled or current.session_epoch != epoch:
-        raise HTTPException(401, '后台登录已失效')
-    if not has_permission(current, permission):
-        raise HTTPException(403, '没有知识库操作权限')
-    return current
+    from .admin_runtime import lock_config
+    lock_config(db,account,permission)
+    return db.get(AdminAccount,account.id)
 
 
 def lock_base(db: Session, base_id: int) -> ManagedKnowledgeBase:
-    base = db.scalar(select(ManagedKnowledgeBase).where(ManagedKnowledgeBase.id == base_id).with_for_update())
+    base = db.scalar(select(ManagedKnowledgeBase).where(ManagedKnowledgeBase.id == base_id).with_for_update()
+        .execution_options(populate_existing=True))
     if not base:
         raise HTTPException(404, '知识库不存在')
     return base
@@ -172,28 +172,31 @@ def projectable(document: ManagedKnowledgeDocument, source: ManagedKnowledgeSour
             and is_public_revision(current))
 
 
-def version_rows(db: Session, base_id: int, version_id: int) -> tuple[ManagedKnowledgeVersion, list]:
-    version = db.scalar(select(ManagedKnowledgeVersion).where(ManagedKnowledgeVersion.id == version_id,
-                                                             ManagedKnowledgeVersion.base_id == base_id))
+def version_rows(db: Session, base_id: int, version_id: int, *, lock=False) -> tuple[ManagedKnowledgeVersion, list]:
+    query=select(ManagedKnowledgeVersion).where(ManagedKnowledgeVersion.id==version_id,ManagedKnowledgeVersion.base_id==base_id)
+    version=db.scalar(query.with_for_update() if lock else query)
     if not version:
         raise HTTPException(404, '知识库版本不存在')
-    rows = db.execute(select(ManagedKnowledgeVersionDocument, ManagedKnowledgeDocument,
+    query = (select(ManagedKnowledgeVersionDocument, ManagedKnowledgeDocument,
                              ManagedKnowledgeSource, ManagedKnowledgeRevision)
         .join(ManagedKnowledgeDocument, ManagedKnowledgeDocument.id == ManagedKnowledgeVersionDocument.document_id)
         .join(ManagedKnowledgeSource, ManagedKnowledgeSource.id == ManagedKnowledgeDocument.source_id)
         .join(ManagedKnowledgeRevision, ManagedKnowledgeRevision.id == ManagedKnowledgeVersionDocument.revision_id)
         .where(ManagedKnowledgeVersionDocument.version_id == version.id, ManagedKnowledgeSource.base_id == base_id)
-        .order_by(ManagedKnowledgeSource.id, ManagedKnowledgeDocument.external_key)).all()
+        .order_by(ManagedKnowledgeSource.id, ManagedKnowledgeDocument.external_key))
+    rows=db.execute(query.with_for_update().execution_options(populate_existing=True) if lock else query).all()
     return version, rows
 
 
-def row_current_revision(db: Session, document: ManagedKnowledgeDocument) -> ManagedKnowledgeRevision | None:
-    return db.get(ManagedKnowledgeRevision, document.current_revision_id) if document.current_revision_id else None
+def row_current_revision(db: Session, document: ManagedKnowledgeDocument, *, lock=False) -> ManagedKnowledgeRevision | None:
+    if not document.current_revision_id: return None
+    query=select(ManagedKnowledgeRevision).where(ManagedKnowledgeRevision.id==document.current_revision_id)
+    return db.scalar(query.with_for_update().execution_options(populate_existing=True) if lock else query)
 
 
 def row_projectable(db: Session, document: ManagedKnowledgeDocument, source: ManagedKnowledgeSource,
-                    revision: ManagedKnowledgeRevision) -> bool:
-    return projectable(document, source, revision, row_current_revision(db, document))
+                    revision: ManagedKnowledgeRevision, *, lock=False) -> bool:
+    return projectable(document, source, revision, row_current_revision(db, document,lock=lock))
 
 
 @router.post('/bases')
@@ -202,7 +205,7 @@ def create_base(data: BaseCreate, account: AdminAccount = Depends(can_edit), db:
     name = clean(data.name, required=True)
     key = digest(canonical(['base', account.id, str(data.requestId)]))
     payload_hash = digest(canonical({'name': name}))
-    existing = db.scalar(select(ManagedKnowledgeBase).where(ManagedKnowledgeBase.creation_key == key))
+    existing = db.scalar(select(ManagedKnowledgeBase).where(ManagedKnowledgeBase.creation_key == key).with_for_update())
     if existing:
         if existing.creation_hash != payload_hash:
             raise HTTPException(409, '请求编号已用于其他知识库')
@@ -220,6 +223,32 @@ def list_bases(_account: AdminAccount = Depends(can_view), db: Session = Depends
     return result([base_view(item) for item in db.scalars(select(ManagedKnowledgeBase).order_by(ManagedKnowledgeBase.id)).all()])
 
 
+@router.patch('/bases/{base_id}/status')
+def set_base_status(base_id:int,data:StatusUpdate,account:AdminAccount=Depends(can_edit),db:Session=Depends(get_db)):
+    lock_account(db,account,'knowledge-base:edit')
+    base=lock_base(db,base_id)
+    if base.revision!=data.expectedRevision:
+        raise HTTPException(409,'知识库已变化，请刷新后重试')
+    base.status=data.status; base.revision+=1; base.updated_at_ms=now_ms()
+    db.commit()
+    return result(base_view(base))
+
+
+@router.patch('/bases/{base_id}/sources/{source_id}/status')
+def set_source_status(base_id:int,source_id:int,data:StatusUpdate,account:AdminAccount=Depends(can_edit),db:Session=Depends(get_db)):
+    lock_account(db,account,'knowledge-base:edit')
+    base=lock_base(db,base_id)
+    source=db.scalar(select(ManagedKnowledgeSource).where(ManagedKnowledgeSource.id==source_id,
+        ManagedKnowledgeSource.base_id==base_id).with_for_update().execution_options(populate_existing=True))
+    if not source: raise HTTPException(404,'知识源不存在')
+    if source.revision!=data.expectedRevision:
+        raise HTTPException(409,'知识源已变化，请刷新后重试')
+    source.status=data.status; source.revision+=1; source.updated_at_ms=now_ms()
+    base.revision+=1; base.updated_at_ms=source.updated_at_ms
+    db.commit()
+    return result(source_view(source))
+
+
 @router.post('/bases/{base_id}/sources')
 def create_source(base_id: int, data: SourceCreate, account: AdminAccount = Depends(can_edit), db: Session = Depends(get_db)):
     account = lock_account(db, account, 'knowledge-base:edit')
@@ -232,7 +261,7 @@ def create_source(base_id: int, data: SourceCreate, account: AdminAccount = Depe
               'freshness': data.freshnessSlaMinutes, 'quality': str(data.qualityThreshold)}
     key = digest(canonical(['source', account.id, base_id, str(data.requestId)]))
     payload_hash = digest(canonical(values))
-    existing = db.scalar(select(ManagedKnowledgeSource).where(ManagedKnowledgeSource.creation_key == key))
+    existing = db.scalar(select(ManagedKnowledgeSource).where(ManagedKnowledgeSource.creation_key == key).with_for_update())
     if existing:
         if existing.creation_hash != payload_hash:
             raise HTTPException(409, '请求编号已用于其他知识源')
@@ -302,7 +331,7 @@ def prepare_sync(data: Sync, default_acl: Acl) -> tuple[dict, list[dict]]:
 
 
 def add_revision(db: Session, document: ManagedKnowledgeDocument, change: dict) -> None:
-    previous = db.get(ManagedKnowledgeRevision, document.current_revision_id) if document.current_revision_id else None
+    previous = row_current_revision(db,document,lock=True)
     deleted = change['operation'] == 'DELETE'
     revision = ManagedKnowledgeRevision(document_id=document.id, parent_revision_id=document.current_revision_id,
         operation=change['operation'], title=(previous.title if deleted and previous else change['title']),
@@ -329,10 +358,13 @@ def active_rows(db: Session, base_id: int) -> list:
         .join(ManagedKnowledgeSource, ManagedKnowledgeSource.id == ManagedKnowledgeDocument.source_id)
         .join(ManagedKnowledgeRevision, ManagedKnowledgeRevision.id == ManagedKnowledgeDocument.current_revision_id)
         .where(ManagedKnowledgeSource.base_id == base_id, ManagedKnowledgeDocument.deleted.is_(False))
-        .order_by(ManagedKnowledgeSource.id, ManagedKnowledgeDocument.external_key).limit(MAX_ACTIVE_DOCUMENTS + 1)).all()
-    count = db.scalar(select(func.count()).select_from(ManagedKnowledgeDocument)
+        .order_by(ManagedKnowledgeSource.id, ManagedKnowledgeDocument.external_key).limit(MAX_ACTIVE_DOCUMENTS + 1)
+        .with_for_update().execution_options(populate_existing=True)).all()
+    identities = db.scalars(select(ManagedKnowledgeDocument.id)
         .join(ManagedKnowledgeSource, ManagedKnowledgeSource.id == ManagedKnowledgeDocument.source_id)
-        .where(ManagedKnowledgeSource.base_id == base_id, ManagedKnowledgeDocument.deleted.is_(False)))
+        .where(ManagedKnowledgeSource.base_id == base_id, ManagedKnowledgeDocument.deleted.is_(False))
+        .limit(MAX_ACTIVE_DOCUMENTS+1).with_for_update()).all()
+    count=len(identities)
     if count > MAX_ACTIVE_DOCUMENTS:
         raise HTTPException(400, '知识库文档数量超过当前上限')
     if count != len(rows):
@@ -355,11 +387,11 @@ def sync(base_id: int, source_id: int, data: Sync, account: AdminAccount = Depen
     payload_hash = digest(canonical(data.model_dump(mode='json')))
     request_key = digest(request_id)
     existing = db.scalar(select(ManagedKnowledgeSyncRun).where(ManagedKnowledgeSyncRun.source_id == source_id,
-                                                                 ManagedKnowledgeSyncRun.request_key == request_key))
+                                                                 ManagedKnowledgeSyncRun.request_key == request_key).with_for_update())
     if existing:
         if existing.request_id != request_id or existing.payload_hash != payload_hash:
             raise HTTPException(409, '请求编号已用于其他同步内容')
-        version = db.get(ManagedKnowledgeVersion, existing.version_id)
+        version = db.scalar(select(ManagedKnowledgeVersion).where(ManagedKnowledgeVersion.id==existing.version_id).with_for_update())
         if not version or version.base_id != base_id:
             raise HTTPException(409, '同步记录对应的版本不存在')
         return result(run_view(existing, version))
@@ -373,7 +405,8 @@ def sync(base_id: int, source_id: int, data: Sync, account: AdminAccount = Depen
         raise HTTPException(409, '知识库或知识源已停用')
     if (source.checkpoint or None) != normalized['expectedCheckpoint']:
         raise HTTPException(409, '检查点已变化，请刷新后重试')
-    current = db.scalars(select(ManagedKnowledgeDocument).where(ManagedKnowledgeDocument.source_id == source_id)).all()
+    current = db.scalars(select(ManagedKnowledgeDocument).where(ManagedKnowledgeDocument.source_id == source_id)
+        .with_for_update().execution_options(populate_existing=True)).all()
     if len(current) > MAX_ACTIVE_DOCUMENTS:
         raise HTTPException(400, '知识源文档数量超过当前上限')
     by_key = {item.external_key: item for item in current}
@@ -392,7 +425,7 @@ def sync(base_id: int, source_id: int, data: Sync, account: AdminAccount = Depen
             add_revision(db, document, change)
             deleted += 1
         else:
-            previous = db.get(ManagedKnowledgeRevision, document.current_revision_id) if document and document.current_revision_id else None
+            previous = row_current_revision(db,document,lock=True) if document else None
             if document and not document.deleted and matches_revision(previous, change):
                 unchanged += 1
                 continue
@@ -426,8 +459,8 @@ def sync(base_id: int, source_id: int, data: Sync, account: AdminAccount = Depen
                  'contentHash': revision.content_hash, 'sourceUri': revision.source_uri,
                  'sourceVersion': revision.source_version, 'sourceUpdatedAt': revision.source_updated_at,
                  'acl': json.loads(revision.acl_json)} for document, owner, revision in rows]
-    next_number = (db.scalar(select(func.max(ManagedKnowledgeVersion.version_no))
-                             .where(ManagedKnowledgeVersion.base_id == base_id)) or 0) + 1
+    next_number = (db.scalar(select(ManagedKnowledgeVersion.version_no).where(ManagedKnowledgeVersion.base_id==base_id)
+        .order_by(ManagedKnowledgeVersion.version_no.desc()).limit(1).with_for_update()) or 0)+1
     timestamp = now_ms()
     version = ManagedKnowledgeVersion(base_id=base_id, version_no=next_number,
                                       snapshot_hash=digest(canonical(snapshot)), document_count=len(rows), created_at_ms=timestamp)
@@ -498,10 +531,10 @@ def publish(base_id: int, version_id: int, account: AdminAccount = Depends(can_e
     base = lock_base(db, base_id)
     if base.status != 1:
         raise HTTPException(409, '知识库已停用')
-    version, rows = version_rows(db, base_id, version_id)
+    version, rows = version_rows(db, base_id, version_id,lock=True)
     selected = []
     for _, document, source, revision in rows:
-        if row_projectable(db, document, source, revision):
+        if row_projectable(db, document, source, revision,lock=True):
             selected.append((document, source, revision))
     timestamp = now_ms()
     projection = db.scalar(select(ManagedKnowledgeProjection)

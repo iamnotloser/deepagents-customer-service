@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { request } from '@/api/request'
 import { useAuthStore } from '@/store/auth'
+import { useAuthSubmissionScope } from '@/composables/useAuthSubmissionScope'
 
 interface KnowledgeBase { id: number; name: string; status: number; revision: number;
   createdAtMs: number; updatedAtMs: number }
@@ -31,6 +32,7 @@ interface DocumentPreview extends VersionDocument { versionId: number; title: st
 
 const root = '/ops/managed-knowledge'
 const auth = useAuthStore()
+const captureIdentity = useAuthSubmissionScope()
 const loadError = ref('')
 const loading = ref(false)
 const submitting = ref(false)
@@ -73,6 +75,22 @@ const canSync = computed(() => auth.hasPermission('knowledge-base:source-sync'))
 
 function formatTime(value: number | null) {
   return value ? new Date(value).toLocaleString() : '-'
+}
+
+async function toggleStatus(source?: KnowledgeSource) {
+  const base = selectedBase.value
+  if (!base || submitting.value || !canEdit.value) return
+  const current = captureIdentity(), baseId = base.id
+  const row = source ?? base, status = row.status === 1 ? 0 : 1
+  submitting.value = true
+  try {
+    await ElMessageBox.confirm(`${status ? '启用' : '停用'}${source ? '知识源' : '知识库'}「${source?.sourceName ?? base.name}」？停用后已有智能体也不能读取其中资料。`, '变更知识状态')
+    if (!current() || baseId !== selectedBaseId.value) return
+    await request({ url: `${root}/bases/${baseId}${source ? `/sources/${source.id}` : ''}/status`, method: 'patch',
+      data: { expectedRevision: row.revision, status } })
+    if (current() && baseId === selectedBaseId.value) { message.value = status ? '已启用' : '已停用，实时检索已受限'; await loadBases() }
+  } catch { /* 用户取消或全局请求层已提示；不改变旧数据。 */ }
+  finally { if (current()) submitting.value = false }
 }
 
 async function loadBases() {
@@ -251,7 +269,7 @@ async function submitSync() {
         fullSnapshot: form.fullSnapshot, expectedDocumentCount: expectedCount, documents },
     })
     syncDialogVisible.value = false
-    message.value = '同步完成，已生成新的知识库版本快照（尚未发布到客服检索）'
+    message.value = '同步完成，已生成新的知识库版本快照（尚未全局发布，可在智能体中独立绑定）'
     await loadBaseDetail()
     selectedSourceId.value = source.id
     await loadRuns()
@@ -352,7 +370,7 @@ onMounted(loadBases)
     <el-card>
       <h1>知识库（本地同步）</h1>
       <el-alert type="warning" :closable="false" show-icon
-        title="本地 PUSH 同步保存不可变文档快照和版本；发布后仅公开且未删除的文档会进入本地客服字面检索。不连接向量库、百炼或 Dify。" />
+        title="本地 PUSH 同步保存不可变版本。全局发布仅包含公开文档；智能体可独立绑定固定版本并按客户身份校验文档权限。当前为字面检索，未接向量库或外部知识服务。" />
       <div class="toolbar">
         <el-select v-model="selectedBaseId" aria-label="选择知识库" placeholder="选择知识库" style="width: 240px"
           @change="changeBase">
@@ -360,6 +378,7 @@ onMounted(loadBases)
         </el-select>
         <el-button @click="loadBases">刷新</el-button>
         <el-button v-if="canEdit" type="primary" @click="openBaseDialog">新建知识库</el-button>
+        <el-button v-if="canEdit && selectedBase" :disabled="submitting" @click="toggleStatus()">{{ selectedBase.status === 1 ? '停用知识库' : '启用知识库' }}</el-button>
       </div>
       <p v-if="message" class="notice" role="status">{{ message }}</p>
       <p v-if="loadError" class="error" role="alert">{{ loadError }}</p>
@@ -387,20 +406,21 @@ onMounted(loadBases)
             {{ formatTime(row.lastSuccessfulSyncAtMs) }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="150" fixed="right">
+        <el-table-column label="操作" width="230" fixed="right">
           <template #default="{ row }: { row: KnowledgeSource }">
             <el-button link type="primary" @click="selectedSourceId = row.id; changeSource()">同步记录</el-button>
-            <el-button v-if="canSync" link type="primary" @click="openSyncDialog(row)">同步</el-button>
+            <el-button v-if="canSync" link type="primary" :disabled="row.status !== 1 || selectedBase?.status !== 1 || submitting" @click="openSyncDialog(row)">同步</el-button>
+            <el-button v-if="canEdit" link :disabled="submitting" @click="toggleStatus(row)">{{ row.status === 1 ? '停用知识源' : '启用知识源' }}</el-button>
           </template>
         </el-table-column>
       </el-table>
       <div v-if="canEdit && selectedBase" class="toolbar">
-        <el-button @click="openSourceDialog">新增知识源</el-button>
+        <el-button :disabled="selectedBase.status !== 1 || submitting" @click="openSourceDialog">新增知识源</el-button>
       </div>
 
       <h2>版本快照</h2>
       <p v-if="projections.length" class="hint">
-        当前客服检索版本：版本 {{ projections[0].versionNo }}，公开文档 {{ projections[0].projectedDocumentCount }} 篇，
+        当前全局公开检索版本：版本 {{ projections[0].versionNo }}，公开文档 {{ projections[0].projectedDocumentCount }} 篇，
         跳过 {{ projections[0].skippedDocumentCount }} 篇，发布于 {{ formatTime(projections[0].projectedAtMs) }}。
       </p>
       <el-table :data="versions" empty-text="暂无版本快照">

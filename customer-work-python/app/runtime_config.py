@@ -26,6 +26,7 @@ class RuntimeConfig:
     system_tool_bindings: tuple = ()
     agent_id: int | None = None
     agent_revision: int | None = None
+    knowledge_bindings: tuple = ()
 
 
 def model_secret(row: ModelDeployment, environment) -> str:
@@ -58,7 +59,8 @@ def resolve(environment, default_prompt: str) -> RuntimeConfig:
                 tuple(json.loads(agent.mcp_bindings_json)) if agent else (),
                 tuple(json.loads(agent.skill_bindings_json)) if agent else (),
                 tuple(json.loads(agent.system_tool_bindings_json)) if agent else (),
-                agent.id if agent else None, agent.revision if agent else None)
+                agent.id if agent else None, agent.revision if agent else None,
+                tuple(json.loads(agent.knowledge_bindings_json)) if agent else ())
     if not environment.model_base_url or not environment.model or not environment.model_api_key:
         raise RuntimeError('尚未配置模型接口地址、模型名称或 API Key')
     return RuntimeConfig(environment.model, environment.model_base_url, environment.model_api_key, False, default_prompt)

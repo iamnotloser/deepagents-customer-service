@@ -4,6 +4,16 @@ import { emptyRuntimeForm, runtimeEditForm, runtimePayload } from './runtimeConf
 vi.mock('./request', () => ({ request: vi.fn() }))
 
 describe('runtime form boundaries', () => {
+  it('keeps knowledge selections independent from persisted rows and pending requests', () => {
+    const row = { id: 8, revision: 2, status: 1, isDefault: true, updatedAtMs: 0, knowledgeBaseIds: [5] }
+    const form = runtimeEditForm(row)
+    form.knowledgeBaseIds.push(6)
+    const payload = runtimePayload('agent', form)
+    form.knowledgeBaseIds.splice(0)
+    expect(row.knowledgeBaseIds).toEqual([5])
+    expect(payload.knowledgeBaseIds).toEqual([5, 6])
+    expect(runtimePayload('model', form)).not.toHaveProperty('knowledgeBaseIds')
+  })
   it('isolates system tool bindings from records and later form changes', () => {
     const row = { id: 4, revision: 1, status: 1, isDefault: false, updatedAtMs: 0, systemToolIds: [1] }
     const form = runtimeEditForm(row)
