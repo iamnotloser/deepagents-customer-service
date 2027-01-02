@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Reques
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError,SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from . import attachments, avatars, connections, subject_quota
@@ -324,11 +324,14 @@ def history(session_id: str, beforeId: int | None = None, limit: int = Query(def
 
 
 def owned_bot_message(db: Session, user_id: str, session_id: str, message_id: str) -> Message:
-    owned_session(db, user_id, session_id)
-    item = db.scalar(select(Message).where(Message.message_id == message_id, Message.session_id == session_id,
-                                           Message.sender_type == 'BOT'))
-    if item is None:
+    row=db.execute(select(Message,Ticket).join(Ticket,(Ticket.id==Message.ticket_id)&(Ticket.session_id==Message.session_id))
+        .where(Ticket.user_id==user_id,Message.message_id==message_id,Message.session_id==session_id,Message.sender_type=='BOT')).first()
+    if row is None:
         raise HTTPException(404, '消息来源不存在')
+    item,ticket=row
+    if (ticket.user_id!=user_id or ticket.session_id!=session_id or item.session_id!=session_id
+            or item.message_id!=message_id or item.ticket_id!=ticket.id):
+        raise HTTPException(404,'消息来源不存在')
     return item
 
 
@@ -342,24 +345,27 @@ def answer_sources(session_id: str, message_id: str, response: Response,
                    user: User = Depends(current_user), db: Session = Depends(get_db)):
     response.headers['Cache-Control'] = 'no-store'
     try:
-        owned_bot_message(db, user.id, session_id, message_id)
+        from .answer_evidence import sources_for
+        item=owned_bot_message(db,user.id,session_id,message_id)
+        return sources_for(db,item)
     except HTTPException as exc:
         return source_error(exc)
-    # 当前 Python 原型尚未生成和留存储检索证据；按 Java 旧消息语义返回空目录。
-    return []
+    except SQLAlchemyError:
+        return source_error(HTTPException(503,'资料来源存储暂时不可用'))
 
 
 @router.get('/user/sessions/{session_id}/messages/{message_id}/sources/{source_index}')
 def answer_source_preview(session_id: str, message_id: str, source_index: int, response: Response,
                           user: User = Depends(current_user), db: Session = Depends(get_db)):
     response.headers['Cache-Control'] = 'no-store'
-    if source_index < 0:
-        return source_error(HTTPException(404, '资料来源不存在'))
     try:
-        owned_bot_message(db, user.id, session_id, message_id)
+        from .answer_evidence import sources_for
+        item=owned_bot_message(db,user.id,session_id,message_id)
+        return sources_for(db,item,source_index)
     except HTTPException as exc:
         return source_error(exc)
-    return source_error(HTTPException(404, '资料来源不存在'))
+    except SQLAlchemyError:
+        return source_error(HTTPException(503,'资料来源存储暂时不可用'))
 
 
 REFUND_FORM = 'refund'

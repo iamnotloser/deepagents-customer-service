@@ -9,7 +9,8 @@ from . import agent, connections, subject_quota
 from .admin_security import agent_from_ws_token
 from .customer import new_id, now_ms, submit_refund_form
 from .db import SessionLocal
-from .models import Message, SlotFillingProgress, Ticket, TicketEvent
+from .models import Message, SlotFillingProgress, Ticket, TicketEvent, User
+from .answer_evidence import Answer
 from .presentation import message_view
 from .security import user_from_token
 from .sensitive_words import BLOCKED_INPUT_MESSAGE, BLOCKED_OUTPUT, evaluate_text
@@ -207,30 +208,39 @@ async def user_socket(ws: WebSocket):
             try:
                 reply = await asyncio.wait_for(agent.answer(user_id, history, session_id, saved.message_id, token), timeout=90)
                 with SessionLocal() as db:
+                    db.scalar(select(User).where(User.id==user_id).with_for_update().execution_options(populate_existing=True))
+                    user_from_token(db,token)
                     # A user may request a human while a model call is in flight.
                     current_ticket = db.scalar(select(Ticket).where(Ticket.id == ticket_id).with_for_update())
                     if not current_ticket or current_ticket.status != 'AI_SERVING':
                         await ws.send_json({'type': 'system', 'data': {'content': '当前会话已转人工，请等待客服处理。',
                             'sessionId': session_id, 'ticketId': ticket_id, 'ts': now_ms()}})
                         continue
+                    evidence_json=None
+                    if isinstance(reply,Answer):
+                        reply.knowledge.validate(db,lock=True)
+                        evidence_json=reply.evidence_json
+                    reply=str(reply)
                     outbound_action, checked_reply = evaluate_text(db, reply, 'OUTBOUND', session_id, user_id)
                     if outbound_action == 'BLOCK':
                         reply = BLOCKED_OUTPUT
+                        evidence_json=None
                     elif checked_reply is not None:
                         reply = checked_reply
                     bot = Message(message_id=new_id('MSG'), session_id=session_id, ticket_id=ticket_id,
-                                  sender_type='BOT', sender_id=None, content=reply, created_at_ms=now_ms())
+                                  sender_type='BOT', sender_id=None, content=reply,answer_evidence_json=evidence_json, created_at_ms=now_ms())
                     db.add(bot)
                     db.commit()
                     saved_bot = message_view(bot)
                 await connections.publish_agents({'type': 'chat', 'data': {'id': saved_bot['id'],
                     'messageId': saved_bot['messageId'], 'sessionId': session_id, 'ticketId': ticket_id,
-                    'senderType': 'BOT', 'senderId': None, 'content': reply, 'ts': saved_bot['createdAtMs']}})
+                    'senderType': 'BOT', 'senderId': None, 'content': reply, 'ts': saved_bot['createdAtMs'],
+                    'citations':saved_bot.get('citations',[]),'taskPlan':[]}})
                 await ws.send_json({'type': 'chat_done', 'data': {'id': saved_bot['id'], 'messageId': saved_bot['messageId'],
                     'clientMsgId': client_id, 'sessionId': session_id, 'ticketId': ticket_id, 'content': reply,
                     'ts': saved_bot['createdAtMs'], 'finishReason': 'MODEL_STOP', 'traceId': '',
                     'usage': {'inputTokens': None, 'outputTokens': None, 'cachedTokens': None, 'totalTokens': None, 'timeSeconds': None},
-                    'citations': [], 'taskPlan': []}})
+                    'citations': saved_bot.get('citations',[]), 'taskPlan': []}})
             except Exception:
                 # Do not disclose provider credentials, endpoint details, or raw user data.
                 await ws.send_json({'type': 'error', 'data': {'code': 'MODEL_ERROR', 'message': '模型调用失败，请稍后重试',

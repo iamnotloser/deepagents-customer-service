@@ -107,4 +107,5 @@ async def answer(user_id: str, history: list[dict], session_id: str = '', messag
         if not isinstance(text, str) or not text.strip():
             raise RuntimeError('模型返回空回复')
         await asyncio.to_thread(knowledge.validate)
-        return text
+        from .answer_evidence import Answer
+        return Answer(text,knowledge)

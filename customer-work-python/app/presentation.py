@@ -14,9 +14,14 @@ def event_view(e: TicketEvent) -> dict:
 
 
 def message_view(m: Message) -> dict:
-    return {'id': m.id, 'messageId': m.message_id, 'sessionId': m.session_id, 'ticketId': m.ticket_id,
+    from .answer_evidence import decode
+    output={'id': m.id, 'messageId': m.message_id, 'sessionId': m.session_id, 'ticketId': m.ticket_id,
             'senderType': m.sender_type, 'senderId': m.sender_id, 'content': m.content,
             'clientMsgId': m.client_msg_id, 'createdAtMs': m.created_at_ms}
+    evidence=decode(m.answer_evidence_json) if m.sender_type=='BOT' else None
+    if evidence:
+        output.update(citations=[citation.model_dump() for citation in evidence.citations],taskPlan=[],finishReason=evidence.finishReason)
+    return output
 
 
 def feedback_view(f: MessageFeedback) -> dict:

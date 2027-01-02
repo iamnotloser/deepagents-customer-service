@@ -190,6 +190,7 @@ class Message(Base):
     sender_type: Mapped[str] = mapped_column(String(16))
     sender_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
     content: Mapped[str] = mapped_column(Text)
+    answer_evidence_json: Mapped[str | None] = mapped_column(Text().with_variant(LONGTEXT,'mysql'),nullable=True)
     client_msg_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
     created_at_ms: Mapped[int] = mapped_column(BigInteger)
 

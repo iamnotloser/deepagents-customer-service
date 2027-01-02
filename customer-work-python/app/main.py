@@ -93,6 +93,14 @@ async def rate_limit_middleware(request: Request, call_next):
     return await call_next(request)
 
 
+@app.middleware('http')
+async def source_cache_control(request: Request,call_next):
+    response=await call_next(request)
+    if re.fullmatch(r'/api/customer/user/sessions/[^/]+/messages/[^/]+/sources(?:/[^/]+)?',request.url.path):
+        response.headers['Cache-Control']='no-store'
+    return response
+
+
 @app.get('/api/avatars/{key:path}', include_in_schema=False)
 def avatar_resource(key: str):
     try:

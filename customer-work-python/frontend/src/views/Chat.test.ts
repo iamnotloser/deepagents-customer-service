@@ -265,6 +265,7 @@ describe('Chat', () => {
     const entries = wrapper.findAll('.answer-sources-entry')
     expect(entries).toHaveLength(1)
     expect(wrapper.get('.citations').text()).toContain('参考线索')
+    expect(wrapper.get('.citation-detail').text()).toContain('[1]')
     await entries[0]!.trigger('click')
     const sourcePanel = wrapper.findComponent({ name: 'CustomerAnswerSourcesPanel' })
     expect(sourcePanel.props()).toMatchObject({ open: true, sessionId: 'session-1', messageId: 'source-message', identityKey: 'token-1' })

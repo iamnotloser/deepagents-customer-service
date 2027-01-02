@@ -1,5 +1,6 @@
 """Pinned local knowledge versions with live ACL fences and per-turn transient retrieval."""
 import json
+import threading
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -113,14 +114,16 @@ def remove_bindings(db, identity):
     db.execute(delete(AgentKnowledgeBinding).where(AgentKnowledgeBinding.agent_id==identity))
 
 
-def active_identity(db, runtime, user_id, session_id, message_id, token):
+def active_identity(db, runtime, user_id, session_id, message_id, token, *, lock=False):
     user=user_from_token(db,token)
-    selected=db.get(RuntimeSelection,1)
-    definition=db.get(AgentDefinition,runtime.agent_id)
-    ticket=db.scalar(select(Ticket).where(Ticket.session_id==session_id,Ticket.user_id==user_id))
-    message=db.scalar(select(Message).where(Message.message_id==message_id,Message.session_id==session_id,
+    def read(statement):
+        return db.scalar(statement.with_for_update().execution_options(populate_existing=True) if lock else statement)
+    selected=read(select(RuntimeSelection).where(RuntimeSelection.id==1))
+    definition=read(select(AgentDefinition).where(AgentDefinition.id==runtime.agent_id))
+    ticket=read(select(Ticket).where(Ticket.session_id==session_id,Ticket.user_id==user_id))
+    message=read(select(Message).where(Message.message_id==message_id,Message.session_id==session_id,
         Message.sender_type=='USER',Message.sender_id==user_id))
-    latest=db.scalar(select(Message.message_id).where(Message.session_id==session_id,Message.sender_type=='USER')
+    latest=read(select(Message.message_id).where(Message.session_id==session_id,Message.sender_type=='USER')
         .order_by(Message.id.desc()).limit(1))
     if (user.id!=user_id or not selected or selected.default_agent_id!=runtime.agent_id or not definition
             or not definition.enabled or definition.revision!=runtime.agent_revision or not ticket or ticket.status!='AI_SERVING'
@@ -153,8 +156,14 @@ class KnowledgeContext:
         self.evidence={}
         self.initial_hits=[]
         self.calls=0
+        self.sources={}
+        self._lock=threading.RLock()
 
     def search(self,query=None):
+        with self._lock:
+            return self._search(query)
+
+    def _search(self,query=None):
         from .faq_recall import key_terms
         started=now_ms(); status='DEGRADED'; error='RETRIEVAL_UNAVAILABLE'; hits=[]; targets=0
         self.calls+=1
@@ -199,7 +208,8 @@ class KnowledgeContext:
                             row=authorized[revision.id]
                             reference={'baseId':base.id,'versionId':version.id,'documentId':row['document_id'],'revisionId':revision.id}
                             hits.append({'question':revision.title,'answer':revision.content[:4000],'source':row['source_name'],
-                                'knowledgeBase':binding['name'],'versionNo':version.version_no,'reference':reference,'_score':matched/len(terms)})
+                                'knowledgeBase':binding['name'],'versionNo':version.version_no,'reference':reference,'_score':matched/len(terms),
+                                'documentId':row['external_id'],'chunkId':f'revision-{revision.id}','score':matched/len(terms)})
                 hits.sort(key=lambda hit:(-hit['_score'],hit['reference']['baseId'],hit['reference'].get('chunkId',hit['reference']['revisionId'])))
                 hits=hits[:5]
                 for hit in hits:
@@ -211,6 +221,11 @@ class KnowledgeContext:
                     hit['reference']=dict(self.evidence[identity])
                 status,error=('HIT' if hits else 'MISS' if targets else 'SKIPPED'),None
             self.validate()
+            for hit in hits:
+                ref=hit['reference']
+                self.sources[(ref['revisionId'],ref.get('chunkId'))]={'number':hit['citation'],
+                    'knowledgeBaseName':hit['knowledgeBase'],'documentId':hit['documentId'],'chunkId':hit['chunkId'],'score':hit['score'],
+                    'documentReference':{key:value for key,value in ref.items() if key!='citation'}}
             return hits
         except HTTPException:
             status,error='BLOCKED','IDENTITY_OR_VERSION'
@@ -221,17 +236,24 @@ class KnowledgeContext:
             record(self.runtime,self.user_id,self.session_id,self.message_id,status,len(hits) if status=='HIT' else 0,targets,started,error,
                 [hit['reference'] for hit in hits] if status=='HIT' else [])
 
-    def validate(self):
+    def snapshot_sources(self):
+        with self._lock:
+            return json.loads(json.dumps(sorted(self.sources.values(),key=lambda source:source['number'])))
+
+    def validate(self,db=None,*,lock=False):
         if not self.evidence: return
-        with SessionLocal() as db:
-            active_identity(db,self.runtime,self.user_id,self.session_id,self.message_id,self.token)
-            by_version={}
-            for reference in self.evidence.values(): by_version.setdefault(reference['versionId'],[]).append(reference)
-            for version_id,references in by_version.items():
-                base=db.get(ManagedKnowledgeBase,references[0]['baseId'])
-                rows={row['revision_id']:row for row in metadata_rows(db,version_id)}
-                if not base or base.status!=1 or any(ref['revisionId'] not in rows or not row_allowed(rows[ref['revisionId']],self.user_id) for ref in references):
-                    raise HTTPException(409,'本轮使用的知识访问权限已变化，请重新提问')
+        if db is None:
+            with SessionLocal() as session:
+                return self.validate(session,lock=lock)
+        active_identity(db,self.runtime,self.user_id,self.session_id,self.message_id,self.token,lock=lock)
+        by_version={}
+        for reference in self.evidence.values(): by_version.setdefault(reference['versionId'],[]).append(reference)
+        for version_id,references in by_version.items():
+            query=select(ManagedKnowledgeBase).where(ManagedKnowledgeBase.id==references[0]['baseId'])
+            base=db.scalar(query.with_for_update().execution_options(populate_existing=True) if lock else query)
+            rows={row['revision_id']:row for row in metadata_rows(db,version_id,lock=lock)}
+            if not base or base.status!=1 or any(ref['revisionId'] not in rows or not row_allowed(rows[ref['revisionId']],self.user_id) for ref in references):
+                raise HTTPException(409,'本轮使用的知识访问权限已变化，请重新提问')
 
     def prefetch(self):
         self.initial_hits=self.search()

@@ -172,6 +172,39 @@ try:
         bound=ok(client.put(f'/api/aiconfig/agent/{identity}',headers=headers,json={**data,'revision':2}))
         assert bound['knowledgeBindings'][0]['indexId']==built['id']
         assert context().search('How can I repair a broken product?')[0]['answer']=='SKU42 warranty V5'
+        from app import agent
+        from app.answer_evidence import Answer,sources_for
+        async def saved_answer(user_id,history,session_id,message_id,user_token):
+            knowledge=KnowledgeContext(resolve(settings,'test'),user_id,session_id,message_id,user_token)
+            knowledge.prefetch()
+            return Answer('SQL source answer',knowledge)
+        original_answer=agent.answer
+        agent.answer=saved_answer
+        try:
+            with client.websocket_connect('/ws/user?token='+token) as ws:
+                ws.send_json({'type':'chat','data':{'sessionId':'mysql-knowledge-session','content':'SKU42 warranty','clientMsgId':str(uuid4())}})
+                assert ws.receive_json()['type']=='chat_accepted'
+                completed=ws.receive_json()
+                assert completed['type']=='chat_done' and len(completed['data']['citations'])==1
+        finally:
+            agent.answer=original_answer
+        bot_id=completed['data']['messageId']
+        user_headers={'Authorization':'Bearer '+token}
+        path=f'/api/customer/user/sessions/mysql-knowledge-session/messages/{bot_id}/sources'
+        assert client.get(path,headers=user_headers).json()[0]['status']=='AVAILABLE'
+        assert client.get(path+'/0',headers=user_headers).json()['content']=='SKU42 warranty V5'
+        assert client.get(path.replace(bot_id,bot_id.lower()),headers=user_headers).status_code==404,'case alias accepted'
+        sixth=sync(6)
+        assert client.get(path+'/0',headers=user_headers).json()['content']=='SKU42 warranty V5','preview used latest body'
+        with SessionLocal() as stale:
+            saved=stale.scalar(select(Message).where(Message.message_id==bot_id))
+            assert stale.scalar(select(ManagedKnowledgeVersion.id).where(ManagedKnowledgeVersion.id==sixth['knowledgeBaseVersionId']))
+            source_state=ok(client.get(f"{prefix}/{base['id']}/sources",headers=other))[0]
+            ok(client.patch(f"{prefix}/{base['id']}/sources/{source['id']}/status",headers=other,
+                json={'expectedRevision':source_state['revision'],'status':0}))
+            assert sources_for(stale,saved)[0]['status']=='UNAVAILABLE','source ACL used stale transaction snapshot'
+            stale.rollback()
+        assert client.get(path+'/0',headers=user_headers).json()['content'] is None
         guarded=subprocess.run([sys.executable,'-m','alembic','downgrade','f4b8d2a6c931'],cwd=project,env=os.environ,capture_output=True,text=True)
         assert guarded.returncode!=0 and 'Detach all vector knowledge bindings' in guarded.stderr,'bound index downgrade was not guarded'
         before=ok(client.put(f'/api/aiconfig/agent/{identity}',headers=headers,json={**data,'revision':3,'knowledgeBaseIds':[]}))
@@ -180,7 +213,8 @@ try:
     migrate('downgrade','e3a6c9f2b710')
     with root.connect() as conn:
         assert conn.execute(text(f'SELECT revision FROM `{name}`.agent_definitions WHERE id=:id'),{'id':identity}).scalar()==4
-        assert conn.execute(text(f'SELECT COUNT(*) FROM `{name}`.managed_knowledge_versions')).scalar()==5
+        assert conn.execute(text(f'SELECT COUNT(*) FROM `{name}`.managed_knowledge_versions')).scalar()==6
+        assert conn.execute(text(f'SELECT content FROM `{name}`.messages WHERE message_id=:id'),{'id':bot_id}).scalar()=='SQL source answer'
         assert conn.execute(text(f'SELECT COUNT(*) FROM `{name}`.system_tool_calls')).scalar()==0
     migrate('upgrade','head')
     with root.connect() as conn:
@@ -188,7 +222,8 @@ try:
     with TestClient(app) as client:
         after = ok(client.get(f'/api/aiconfig/agent/{identity}',headers=headers))
         assert after['knowledgeBaseIds']==[] and after['revision']==before['revision']
-    print('MySQL PASS: frozen knowledge, cross-admin publish/retry, current reads, ACL, vector build concurrency, unlocked provider I/O, live disable, semantic ranking and guarded up/down migration.',flush=True)
+        assert client.get(path,headers=user_headers).json()==[],'downgraded source metadata was fabricated'
+    print('MySQL PASS: knowledge/vector binding, build concurrency, unlocked provider I/O, atomic reply evidence, historical preview, exact message identity, current visibility after snapshot and guarded migrations.',flush=True)
 except Exception as error:
     print('MySQL knowledge check failed: '+type(error).__name__+(': '+str(error) if isinstance(error,AssertionError) else '; details withheld'),flush=True)
     frames=[frame for frame in traceback.extract_tb(error.__traceback__) if Path(frame.filename).name==Path(__file__).name]

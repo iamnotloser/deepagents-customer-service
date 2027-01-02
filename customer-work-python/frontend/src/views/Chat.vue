@@ -1169,6 +1169,8 @@ onUnmounted(() => {
                   :key="`${message.messageId}-citation-${index}`"
                   class="citation-detail"
                 >
+                  <dt>参考编号</dt>
+                  <dd>[{{ index + 1 }}]</dd>
                   <dt>知识库</dt>
                   <dd>{{ citation.knowledgeBase }}</dd>
                   <dt>文档标识</dt>
