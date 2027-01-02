@@ -28,7 +28,7 @@ ROLE_PERMISSIONS = {
                         'subject-quota:user-edit', 'login-image:view', 'login-image:add',
                         'login-image:edit', 'login-image:delete', 'model:view', 'model:edit', 'agent:view', 'agent:edit', 'python-runtime-config:view', 'mcp:view', 'mcp:edit', 'system-tool:view', 'system-tool:edit',
                         'skill:view', 'skill:add', 'skill:edit', 'skill:delete', 'skill:export',
-                        'dict:view', 'dict:add', 'dict:edit', 'dict:delete'}),
+                        'dict:view', 'dict:add', 'dict:edit', 'dict:delete', 'eval:view', 'eval:dataset-edit', 'eval:dataset-review', 'python-eval-datasets:view'}),
     'AGENT': frozenset({'ticket:read', 'ticket:write', 'refund:read', 'user-ticket:view',
                         'user-ticket:claim', 'user-ticket:reply', 'user-ticket:edit',
                         'user-ticket:transfer', 'user-ticket:resolve', 'after-sales:view', 'user-order:view'}),

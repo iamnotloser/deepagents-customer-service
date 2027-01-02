@@ -1,0 +1,12 @@
+{
+  "INTENT": {
+    "file": "intent-eval-cases.json",
+    "sha256": "75aeba82dbeb3103457a709af1e353cf9e3d047107f5dfed23c405451c3dbb7e",
+    "count": 100
+  },
+  "QUALITY": {
+    "file": "quality-eval-cases.json",
+    "sha256": "83f8335b34e38e2d3a7990c3a1cae7e7daf149f14d4a13bd473cd53523430cfe",
+    "count": 52
+  }
+}

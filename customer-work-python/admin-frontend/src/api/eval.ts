@@ -16,6 +16,7 @@ export type EvalDatasetReviewStatus = 'DRAFT' | 'APPROVED' | 'REJECTED'
 export type EvalCaseSource = 'SEED' | 'BADCASE' | 'MANUAL' | 'IMPORT'
 
 export interface EvalDatasetCase {
+  revision?: number
   caseId: string
   evalType: EvalTypeCode
   input: string
@@ -28,6 +29,7 @@ export interface EvalDatasetCase {
 }
 
 export interface EvalDatasetCaseInput {
+  revision?: number
   caseId: string
   input: string
   expected?: string | null
@@ -45,8 +47,8 @@ export interface EvalDatasetRelease {
   caseCount: number
   status: EvalDatasetReviewStatus
   reviewComment: string | null
-  createdBy: number | null
-  reviewedBy: number | null
+  createdBy: number | string | null
+  reviewedBy: number | string | null
   createdAtMs: number
   reviewedAtMs: number | null
 }
@@ -135,17 +137,20 @@ export function createDatasetCase(type: EvalTypeCode, data: EvalDatasetCaseInput
 }
 
 export function updateDatasetCase(type: EvalTypeCode, caseId: string, data: EvalDatasetCaseInput) {
+  const { revision, ...body } = data
   return request<EvalDatasetCase>({
     url: `/eval/datasets/${type}/cases/${encodeURIComponent(caseId)}`,
     method: 'put',
-    data,
+    data: body,
+    headers: revision === undefined ? undefined : { 'X-Eval-Revision': String(revision) },
   })
 }
 
-export function deleteDatasetCase(type: EvalTypeCode, caseId: string) {
+export function deleteDatasetCase(type: EvalTypeCode, caseId: string, revision?: number) {
   return request<void>({
     url: `/eval/datasets/${type}/cases/${encodeURIComponent(caseId)}`,
     method: 'delete',
+    headers: revision === undefined ? undefined : { 'X-Eval-Revision': String(revision) },
   })
 }
 

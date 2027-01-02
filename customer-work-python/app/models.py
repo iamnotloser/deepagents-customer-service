@@ -99,6 +99,62 @@ class AgentDraft(Base):
 
 
 
+
+class EvalCaseOverride(Base):
+    __tablename__ = 'eval_case_overrides'
+    __table_args__ = (UniqueConstraint('eval_type','case_key'),)
+    sequence: Mapped[int] = mapped_column(Integer,primary_key=True,autoincrement=True)
+    eval_type: Mapped[str] = mapped_column(String(10),index=True)
+    case_key: Mapped[str] = mapped_column(String(64))
+    case_id: Mapped[str] = mapped_column(String(64))
+    input: Mapped[str] = mapped_column(String(1024))
+    expected: Mapped[str | None] = mapped_column(String(1024),nullable=True)
+    category: Mapped[str | None] = mapped_column(String(64),nullable=True)
+    source: Mapped[str] = mapped_column(String(10))
+    enabled: Mapped[bool] = mapped_column(Boolean)
+    origin_ref: Mapped[str | None] = mapped_column(String(64),nullable=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class EvalDatasetSnapshot(Base):
+    __tablename__ = 'eval_dataset_snapshots'
+    __table_args__ = (UniqueConstraint('eval_type','content_hash'),)
+    id: Mapped[str] = mapped_column(String(36),primary_key=True)
+    eval_type: Mapped[str] = mapped_column(String(10))
+    content_hash: Mapped[str] = mapped_column(String(64))
+    case_count: Mapped[int] = mapped_column(Integer)
+    cases_json: Mapped[str] = mapped_column(Text().with_variant(LONGTEXT(),'mysql'))
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
+class EvalDatasetRelease(Base):
+    __tablename__ = 'eval_dataset_releases'
+    __table_args__ = (UniqueConstraint('eval_type','name_key'),)
+    id: Mapped[str] = mapped_column(String(36),primary_key=True)
+    eval_type: Mapped[str] = mapped_column(String(10),index=True)
+    version_name: Mapped[str] = mapped_column(String(128))
+    name_key: Mapped[str] = mapped_column(String(64))
+    snapshot_id: Mapped[str] = mapped_column(ForeignKey('eval_dataset_snapshots.id'))
+    status: Mapped[str] = mapped_column(String(10))
+    created_by: Mapped[str] = mapped_column(ForeignKey('admin_accounts.id'))
+    reviewed_by: Mapped[str | None] = mapped_column(ForeignKey('admin_accounts.id'),nullable=True)
+    review_comment: Mapped[str | None] = mapped_column(String(500),nullable=True)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+    reviewed_at_ms: Mapped[int | None] = mapped_column(BigInteger,nullable=True)
+
+
+class EvalDatasetEvent(Base):
+    __tablename__ = 'eval_dataset_events'
+    id: Mapped[int] = mapped_column(Integer,primary_key=True,autoincrement=True)
+    actor_id: Mapped[str] = mapped_column(ForeignKey('admin_accounts.id'))
+    eval_type: Mapped[str] = mapped_column(String(10))
+    action: Mapped[str] = mapped_column(String(30))
+    resource_id: Mapped[str] = mapped_column(String(64))
+    revision: Mapped[int | None] = mapped_column(Integer,nullable=True)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger)
+
+
 class AgentDraftTrial(Base):
     __tablename__ = 'agent_draft_trials'
     owner_id: Mapped[str] = mapped_column(ForeignKey('admin_accounts.id'),primary_key=True)

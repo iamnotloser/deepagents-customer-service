@@ -70,6 +70,7 @@ const TRIGGER_LABELS: Record<string, string> = {
 
 const auth = useAuthStore()
 const captureSubmission = useAuthSubmissionScope()
+const datasetOnly = computed(() => auth.hasPermission('python-eval-datasets:view'))
 const evalType = ref<EvalTypeCode>('INTENT')
 let pageGeneration = 0
 
@@ -101,7 +102,7 @@ const labels = computed(() => METRIC_LABELS[evalType.value])
 const latestRun = computed(() => runs.value[0] ?? null)
 
 async function loadRuns() {
-  if (!auth.hasPermission('eval:view')) return
+  if (!auth.hasPermission('eval:view') || datasetOnly.value) return
   const current = capturePage()
   const requestId = ++runRequestId
   const selectedType = evalType.value
@@ -295,7 +296,7 @@ const {
 } = useCrudForm<EvalDatasetCase, EvalDatasetCaseInput, string>({
   rowId: row => row.caseId,
   initForm: () => ({ caseId: '', input: '', expected: '', category: '', enabled: true, originRef: null }),
-  toForm: row => ({ caseId: row.caseId, input: row.input, expected: row.expected,
+  toForm: row => ({ revision: row.revision, caseId: row.caseId, input: row.input, expected: row.expected,
     category: row.category, enabled: row.enabled, originRef: row.originRef }),
   create: payload => createDatasetCase(caseType.value, payload),
   update: (id, payload) => updateDatasetCase(caseType.value, id, payload),
@@ -346,7 +347,7 @@ async function removeCase(row: EvalDatasetCase) {
       '删除数据库覆盖', { type: 'warning' },
     )
     if (!current() || !isCurrent()) return
-    await deleteDatasetCase(type, row.caseId)
+    await deleteDatasetCase(type, row.caseId, row.revision)
     removed = true
   }, async () => {
     if (!current() || !removed) return
@@ -515,7 +516,7 @@ onBeforeUnmount(() => {
           <el-radio-button value="INTENT">意图路由</el-radio-button>
           <el-radio-button value="QUALITY">回复质量</el-radio-button>
         </el-radio-group>
-        <span class="hint">{{ labels.hint }}</span>
+        <span class="hint">{{ datasetOnly ? '维护两类用例与版本，不产生模型调用' : labels.hint }}</span>
         <div class="spacer" />
         <el-button
           v-permission="'eval:run'"
@@ -526,10 +527,12 @@ onBeforeUnmount(() => {
         >
           立即评测
         </el-button>
-        <el-button :loading="loading" @click="loadRuns">刷新</el-button>
+        <el-button :loading="datasetOnly ? datasetLoading : loading" @click="datasetOnly ? loadDatasetGovernance() : loadRuns()">刷新</el-button>
       </div>
     </el-card>
 
+    <el-alert v-if="datasetOnly" title="当前可维护用例、创建版本、审核与比对；评测运行尚未开放。" type="info" :closable="false" show-icon />
+    <template v-if="!datasetOnly">
     <CrudLoadState
       class="eval-runs-error"
       :error="runsError"
@@ -608,6 +611,7 @@ onBeforeUnmount(() => {
       </el-table>
     </el-card>
 
+    </template>
     <CrudLoadState
       class="eval-dataset-error"
       :error="datasetError"
@@ -789,7 +793,7 @@ onBeforeUnmount(() => {
       </template>
     </el-dialog>
     <el-dialog v-model="reviewDialogVisible" :title="reviewForm.decision === 'APPROVED' ? '通过版本' : '驳回版本'" width="min(520px, 94vw)">
-      <p>{{ reviewForm.decision === 'APPROVED' ? '审核通过后可绑定模型实验，结论不可撤销。' : '驳回后结论不可撤销。' }}</p>
+      <p>{{ datasetOnly ? '审核仅确认此数据集版本，结论不可撤销；模型实验与发布评测尚未开放。' : reviewForm.decision === 'APPROVED' ? '审核通过后可绑定模型实验，结论不可撤销。' : '驳回后结论不可撤销。' }}</p>
       <el-form :model="reviewForm" :disabled="reviewing" label-position="top">
         <el-form-item label="审核意见（可选）"><el-input v-model="reviewForm.comment" /></el-form-item>
       </el-form>

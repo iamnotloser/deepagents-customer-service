@@ -220,6 +220,11 @@ def menu_routes(account: AdminAccount = Depends(current_admin)):
         groups.append({'id': 150, 'name': '知识管理', 'path': None, 'icon': 'Collection',
                        'iconType': 'library', 'permCode': 'local-faq', 'sort': 3, 'agentCode': None,
                        'capabilities': None, 'dynamic': False, 'children': children})
+    if 'eval:view' in permissions:
+        groups.append({'id': 180, 'name': '运营治理', 'path': None, 'icon': 'DataAnalysis',
+            'iconType': 'library', 'permCode': 'ops', 'sort': 4, 'agentCode': None, 'capabilities': None, 'dynamic': False,
+            'children': [{'id': 181, 'name': '评测中心', 'path': '/ops/eval', 'icon': 'DataAnalysis',
+                'iconType': 'library', 'permCode': 'eval', 'sort': 1, 'agentCode': None, 'capabilities': None, 'dynamic': False, 'children': []}]})
     if any(permission in permissions for permission in ('sensitive-word:view', 'sensitive-hit-log:view',
                                                         'rate-limit-rule:view', 'subject-quota:view')):
         children = []
